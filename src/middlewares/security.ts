@@ -10,10 +10,25 @@ import crypto from "crypto";
  * CORS middleware configuration
  */
 export const corsMiddleware = cors({
-  origin: (process.env.CORS_ORIGIN || "http://localhost:5173").split(","),
+  origin: (incomingOrigin: string | undefined, callback: any) => {
+    const raw = process.env.CORS_ORIGIN || "argentumvault.vercel.app" || "http://localhost:5173" || "http://localhost:3000";
+    const allowed = raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => s.replace(/\/+$/, ""));
+      
+    if (!incomingOrigin) return callback(null, true);
+
+    const normalizedIncoming = incomingOrigin.replace(/\/+$/, "");
+    if (allowed.includes(normalizedIncoming)) return callback(null, true);
+
+    return callback(new Error("Not allowed by CORS"));
+  },
   credentials: true,
   methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization", "X-Request-ID"],
+  optionsSuccessStatus: 200,
   maxAge: 86400, // 24 hours
 });
 
