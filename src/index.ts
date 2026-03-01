@@ -29,11 +29,9 @@ const PORT = process.env.PORT || 3001;
 // GLOBAL MIDDLEWARE
 // ============================================================================
 
-// Security headers
-app.use(helmetMiddleware);
-
-// CORS
 app.use(corsMiddleware);
+app.options("*", corsMiddleware);
+app.use(helmetMiddleware);
 
 // Request ID for tracing
 app.use(requestIdMiddleware);

@@ -9,26 +9,44 @@ import crypto from "crypto";
 /**
  * CORS middleware configuration
  */
-export const corsMiddleware = cors({
-  origin: (incomingOrigin: string | undefined, callback: any) => {
-    const raw = process.env.CORS_ORIGIN || "argentumvault.vercel.app" || "http://localhost:5173" || "http://localhost:3000";
-    const allowed = raw
+const DEFAULT_ORIGINS = [
+  "https://argentumvault.vercel.app",
+  "http://localhost:5173",
+  "http://localhost:3000",
+];
+
+const getAllowedOrigins = (): string[] => {
+  if (process.env.CORS_ORIGIN) {
+    return process.env.CORS_ORIGIN
       .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((s) => s.replace(/\/+$/, ""));
-      
-    if (!incomingOrigin) return callback(null, true);
+      .map((o) => o.trim().replace(/\/$/, ""))
+      .filter(Boolean);
+  }
+  return DEFAULT_ORIGINS;
+};
 
-    const normalizedIncoming = incomingOrigin.replace(/\/+$/, "");
-    if (allowed.includes(normalizedIncoming)) return callback(null, true);
+export const corsMiddleware = cors({
+  origin: (origin, callback) => {
+    if (!origin) return callback(null, true);
 
-    return callback(new Error("Not allowed by CORS"));
+    const allowedOrigins = getAllowedOrigins();
+
+    if (allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+
+    logger.warn(
+      { origin, allowedOrigins },
+      "CORS: rejected request from disallowed origin",
+    );
+    return callback(null, false);
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization", "X-Request-ID"],
-  optionsSuccessStatus: 200,
+  exposedHeaders: ["X-Request-ID"],
+  preflightContinue: false,
+  optionsSuccessStatus: 204,
   maxAge: 86400, // 24 hours
 });
 
@@ -44,6 +62,7 @@ export const helmetMiddleware = helmet({
       imgSrc: ["'self'", "data:", "https:"],
     },
   },
+  crossOriginResourcePolicy: { policy: "cross-origin" },
   hsts: {
     maxAge: 31536000, // 1 year
     includeSubDomains: true,
@@ -68,8 +87,7 @@ export const createRateLimiter = (
     standardHeaders: true,
     legacyHeaders: false,
     skip: (req) => {
-      // Skip rate limiting for health checks
-      return req.path === "/health";
+     return req.path === "/health" || req.method === "OPTIONS";
     },
     handler: (req, res) => {
       logger.warn(
