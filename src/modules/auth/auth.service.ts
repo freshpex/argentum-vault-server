@@ -227,6 +227,10 @@ export class AuthService {
           email: user.email,
           firstName: user.firstName,
           lastName: user.lastName,
+          role: user.role,
+          status: user.status,
+          kycStatus: user.kycStatus,
+          mfaEnabled: user.mfaEnabled,
         },
       };
     } catch (error) {

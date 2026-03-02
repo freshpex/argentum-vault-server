@@ -181,7 +181,7 @@ export class AuditService {
     };
   }
 
-  // ── Convenience Helpers ─────────────────────────────────────────────────
+  //  Convenience Helpers 
 
   static async logLogin(
     userId: string,

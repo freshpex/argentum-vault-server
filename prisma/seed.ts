@@ -11,7 +11,7 @@ const prisma = new PrismaClient();
 async function main() {
   console.log('🌱 Seeding Argentum Vault Bank database...\n');
 
-  // ── Clean existing data (order matters for FK constraints) ───────────────
+  //  Clean existing data (order matters for FK constraints) 
   await prisma.ledgerEntry.deleteMany();
   await prisma.transaction.deleteMany();
   await prisma.scheduledPayment.deleteMany();
@@ -33,7 +33,7 @@ async function main() {
 
   console.log('  ✓ Cleaned existing data');
 
-  // ── Password hashing ────────────────────────────────────────────────────
+  //  Password hashing 
   const customerPassword = await argon2.hash('Customer@123456', {
     type: argon2.argon2id,
     memoryCost: 65536,
@@ -48,7 +48,7 @@ async function main() {
     parallelism: 4,
   });
 
-  // ── Create Admin User ───────────────────────────────────────────────────
+  //  Create Admin User 
   const admin = await prisma.user.create({
     data: {
       email: 'admin@argentumvault.com',
@@ -65,7 +65,7 @@ async function main() {
   });
   console.log(`  ✓ Admin user created: ${admin.email}`);
 
-  // ── Create Demo Customer 1 ─────────────────────────────────────────────
+  //  Create Demo Customer 1 
   const john = await prisma.user.create({
     data: {
       email: 'john.doe@example.com',
@@ -95,7 +95,7 @@ async function main() {
 
   console.log(`  ✓ Customer created: ${john.email}`);
 
-  // ── Create Demo Customer 2 ─────────────────────────────────────────────
+  //  Create Demo Customer 2 
   const sarah = await prisma.user.create({
     data: {
       email: 'sarah.williams@example.com',
@@ -112,7 +112,7 @@ async function main() {
   });
   console.log(`  ✓ Customer created: ${sarah.email}`);
 
-  // ── Create Demo Customer 3 (Pending KYC) ───────────────────────────────
+  //  Create Demo Customer 3 (Pending KYC) 
   const michael = await prisma.user.create({
     data: {
       email: 'michael.chen@example.com',
@@ -129,7 +129,7 @@ async function main() {
   });
   console.log(`  ✓ Customer created: ${michael.email} (KYC Pending)`);
 
-  // ── Create Accounts for John ────────────────────────────────────────────
+  //  Create Accounts for John 
   const johnChecking = await prisma.account.create({
     data: {
       userId: john.id,
@@ -174,7 +174,7 @@ async function main() {
 
   console.log('  ✓ 3 accounts created for John');
 
-  // ── Create Accounts for Sarah ───────────────────────────────────────────
+  //  Create Accounts for Sarah 
   await prisma.account.create({
     data: {
       userId: sarah.id,
@@ -205,7 +205,7 @@ async function main() {
 
   console.log('  ✓ 2 accounts created for Sarah');
 
-  // ── Create Cards ────────────────────────────────────────────────────────
+  //  Create Cards 
   await prisma.card.create({
     data: {
       accountId: johnChecking.id,
@@ -254,7 +254,7 @@ async function main() {
 
   console.log('  ✓ 3 cards created for John');
 
-  // ── Create Beneficiaries ────────────────────────────────────────────────
+  //  Create Beneficiaries 
   await prisma.beneficiary.create({
     data: {
       userId: john.id,
@@ -290,7 +290,7 @@ async function main() {
 
   console.log('  ✓ 3 beneficiaries created for John');
 
-  // ── Create Transactions ─────────────────────────────────────────────────
+  //  Create Transactions 
   const txRef = () =>
     `TXN-${Date.now()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 
@@ -373,7 +373,7 @@ async function main() {
 
   console.log(`  ✓ ${transactions.length} transactions created`);
 
-  // ── Create Notifications ────────────────────────────────────────────────
+  //  Create Notifications 
   await prisma.notification.create({
     data: {
       userId: john.id,
@@ -421,7 +421,7 @@ async function main() {
 
   console.log('  ✓ 4 notifications created');
 
-  // ── Create Notification Preferences ─────────────────────────────────────
+  //  Create Notification Preferences 
   await prisma.notificationPreference.create({
     data: {
       userId: john.id,
@@ -450,7 +450,7 @@ async function main() {
 
   console.log('  ✓ Notification preferences set for John & Sarah');
 
-  // ── Create KYC Document for Michael ─────────────────────────────────────
+  //  Create KYC Document for Michael 
   await prisma.kYCDocument.create({
     data: {
       userId: michael.id,
@@ -465,7 +465,7 @@ async function main() {
 
   console.log('  ✓ KYC document submitted for Michael');
 
-  // ── Create Audit Logs ───────────────────────────────────────────────────
+  //  Create Audit Logs 
   await prisma.auditLog.create({
     data: {
       userId: john.id,
@@ -508,7 +508,7 @@ async function main() {
 
   console.log('  ✓ 3 audit log entries created');
 
-  // ── Create Fraud Detection Log ──────────────────────────────────────────
+  //  Create Fraud Detection Log 
   await prisma.fraudDetectionLog.create({
     data: {
       transactionId: transactions[6].transactionId,
@@ -522,20 +522,20 @@ async function main() {
 
   console.log('  ✓ 1 fraud detection log created');
 
-  // ── Summary ─────────────────────────────────────────────────────────────
+  //  Summary 
   console.log('\n═══════════════════════════════════════════════');
   console.log('🏦 Argentum Vault Bank — Seed Complete!');
   console.log('═══════════════════════════════════════════════');
   console.log(`
   Demo Credentials:
-  ──────────────────
+  
   Admin:     admin@argentumvault.com    / Admin@123456789
   Customer:  john.doe@example.com       / Customer@123456
   Customer:  sarah.williams@example.com / Customer@123456
   Customer:  michael.chen@example.com   / Customer@123456
 
   Data Summary:
-  ──────────────────
+  
   Users:              4 (1 admin + 3 customers)
   Accounts:           5
   Cards:              3 (debit + credit + virtual)

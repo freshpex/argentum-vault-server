@@ -11,7 +11,7 @@ const router = Router();
 router.use(AuthMiddleware.verify);
 router.use(AuthMiddleware.verifyAndLoadUser);
 
-// ─── Customer Routes ────────────────────────────────────────────────────────
+//  Customer Routes 
 
 /**
  * GET /api/users/me
@@ -152,7 +152,7 @@ router.put(
   }),
 );
 
-// ─── Admin Routes ───────────────────────────────────────────────────────────
+//  Admin Routes 
 
 /**
  * GET /api/users/admin/list

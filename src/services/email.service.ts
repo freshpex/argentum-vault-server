@@ -70,7 +70,7 @@ function baseLayout(content: string, preheader?: string): string {
 </html>`;
 }
 
-// ── Template Generators ───────────────────────────────────────────────────
+//  Template Generators 
 
 export const EmailTemplates = {
   welcome(firstName: string): { subject: string; html: string; text: string } {
@@ -313,7 +313,7 @@ export const EmailTemplates = {
   },
 };
 
-// ── Email Service Class ───────────────────────────────────────────────────
+//  Email Service Class 
 
 export class EmailService {
   /**
@@ -388,7 +388,7 @@ export class EmailService {
     }
   }
 
-  // ── Convenience Methods ──────────────────────────────────────────────
+  //  Convenience Methods 
 
   static async sendWelcome(email: string, firstName: string) {
     const t = EmailTemplates.welcome(firstName);

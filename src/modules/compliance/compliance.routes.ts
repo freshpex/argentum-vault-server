@@ -10,7 +10,7 @@ const router = Router();
 router.use(AuthMiddleware.verify);
 router.use(AuthMiddleware.verifyAndLoadUser);
 
-// ─── Customer Routes ────────────────────────────────────────────────────────
+//  Customer Routes 
 
 /**
  * POST /api/compliance/kyc/documents
@@ -49,7 +49,7 @@ router.get(
   }),
 );
 
-// ─── Admin Routes ───────────────────────────────────────────────────────────
+//  Admin Routes 
 
 /**
  * GET /api/compliance/admin/dashboard

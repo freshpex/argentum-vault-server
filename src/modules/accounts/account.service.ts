@@ -39,6 +39,15 @@ export class AccountService {
     const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new APIError(404, "USER_NOT_FOUND", "User not found");
 
+    // KYC gate: user must have approved KYC to open an account
+    if (user.kycStatus !== "APPROVED" && user.role !== "ADMIN") {
+      throw new APIError(
+        403,
+        "KYC_NOT_APPROVED",
+        "Your KYC verification must be approved before you can open an account. Please submit your KYC documents first.",
+      );
+    }
+
     // Prepare rates and initial deposit
     const rates: Record<AccountType, number> = {
       CHECKING: 0.01,

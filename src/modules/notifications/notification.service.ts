@@ -210,7 +210,7 @@ export class NotificationService {
     });
   }
 
-  // ── Channel Dispatchers ─────────────────────────────────────────────────
+  //  Channel Dispatchers 
 
   private static async sendEmail(
     userId: string,
@@ -280,7 +280,7 @@ export class NotificationService {
     logger.info({ userId, title }, "Push notification dispatched");
   }
 
-  // ── Domain-Specific Notification Helpers ────────────────────────────────
+  //  Domain-Specific Notification Helpers 
 
   static async notifyTransactionCompleted(
     userId: string,

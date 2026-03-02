@@ -21,6 +21,7 @@ import auditRoutes from "@modules/audit/audit.routes";
 import transactionRoutes from "@modules/transactions/transaction.routes";
 import cardRoutes from "@modules/cards/card.routes";
 import statementRoutes from "@modules/statements/statement.routes";
+import adminRoutes from "@modules/admin/admin.routes";
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -101,6 +102,7 @@ app.use("/api/audit", auditRoutes);
 app.use("/api/transactions", transactionRoutes);
 app.use("/api/cards", cardRoutes);
 app.use("/api/statements", statementRoutes);
+app.use("/api/admin", adminRoutes);
 
 // ============================================================================
 // 404 HANDLER
