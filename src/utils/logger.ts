@@ -5,12 +5,11 @@ import fs from "fs";
 
 const logDir = process.env.LOG_DIR || "./logs";
 
-// Ensure log directory exists
-if (!fs.existsSync(logDir)) {
-  fs.mkdirSync(logDir, { recursive: true });
-}
-
 const isProd = process.env.NODE_ENV === "production";
+const isServerlessRuntime =
+  process.env.VERCEL === "1" ||
+  Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME) ||
+  Boolean(process.env.LAMBDA_TASK_ROOT);
 
 function createLogger() {
   const options: pino.LoggerOptions = {
@@ -27,6 +26,14 @@ function createLogger() {
   };
 
   if (isProd) {
+    if (isServerlessRuntime) {
+      return pino(options);
+    }
+
+    if (!fs.existsSync(logDir)) {
+      fs.mkdirSync(logDir, { recursive: true });
+    }
+
     return pino(
       options,
       pino.multistream([

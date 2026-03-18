@@ -126,27 +126,35 @@ app.use(errorHandler);
 // SERVER START
 // ============================================================================
 
-const server = app.listen(PORT, () => {
-  logger.info(`🏦 Argentum Vault Bank API listening on port ${PORT}`);
-  logger.info(`📡 Environment: ${process.env.NODE_ENV}`);
-  logger.info(`🔒 CORS enabled for: ${process.env.CORS_ORIGIN}`);
-});
+const isVercelRuntime = process.env.VERCEL === "1";
+
+const server = !isVercelRuntime
+  ? app.listen(PORT, () => {
+      logger.info(`🏦 Argentum Vault Bank API listening on port ${PORT}`);
+      logger.info(`📡 Environment: ${process.env.NODE_ENV}`);
+      logger.info(`🔒 CORS enabled for: ${process.env.CORS_ORIGIN}`);
+    })
+  : undefined;
 
 // Graceful shutdown
 process.on("SIGTERM", () => {
   logger.info("SIGTERM received, shutting down gracefully...");
-  server.close(() => {
-    logger.info("Server closed");
-    process.exit(0);
-  });
+  if (server) {
+    server.close(() => {
+      logger.info("Server closed");
+      process.exit(0);
+    });
+  }
 });
 
 process.on("SIGINT", () => {
   logger.info("SIGINT received, shutting down gracefully...");
-  server.close(() => {
-    logger.info("Server closed");
-    process.exit(0);
-  });
+  if (server) {
+    server.close(() => {
+      logger.info("Server closed");
+      process.exit(0);
+    });
+  }
 });
 
 export default app;
