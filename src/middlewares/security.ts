@@ -11,32 +11,36 @@ import crypto from "crypto";
  */
 const DEFAULT_ORIGINS = [
   "https://argentumvault.vercel.app",
+  "https://firstmax.vercel.app",
+  "https://firstmaxenterprise.vercel.app",
   "http://localhost:5173",
   "http://localhost:3000",
 ];
 
+const normalizeOrigin = (origin: string): string =>
+  origin.trim().replace(/\/$/, "");
+
 const getAllowedOrigins = (): string[] => {
-  if (process.env.CORS_ORIGIN) {
-    return process.env.CORS_ORIGIN
-      .split(",")
-      .map((o) => o.trim().replace(/\/$/, ""))
-      .filter(Boolean);
-  }
-  return DEFAULT_ORIGINS;
+  return Array.from(new Set(DEFAULT_ORIGINS.map(normalizeOrigin)));
+};
+
+const isOriginAllowed = (origin: string): boolean => {
+  const normalizedOrigin = normalizeOrigin(origin);
+  const allowedOrigins = getAllowedOrigins();
+
+  return allowedOrigins.includes(normalizedOrigin);
 };
 
 export const corsMiddleware = cors({
   origin: (origin, callback) => {
     if (!origin) return callback(null, true);
 
-    const allowedOrigins = getAllowedOrigins();
-
-    if (allowedOrigins.includes(origin)) {
+    if (isOriginAllowed(origin)) {
       return callback(null, true);
     }
 
     logger.warn(
-      { origin, allowedOrigins },
+      { origin, allowedOrigins: getAllowedOrigins() },
       "CORS: rejected request from disallowed origin",
     );
     return callback(null, false);
