@@ -6,6 +6,9 @@ jest.mock("@config/database", () => ({
   __esModule: true,
   default: {
     $transaction: jest.fn(),
+    transaction: {
+      update: jest.fn().mockResolvedValue({}),
+    },
   },
 }));
 
@@ -71,5 +74,43 @@ describe("TransactionService.createTransaction", () => {
     });
 
     expect(FraudService.analyzeTransaction).not.toHaveBeenCalled();
+  });
+
+  it("blocks processing when source account becomes frozen", async () => {
+    prisma.$transaction.mockImplementation(async (fn: any) =>
+      fn({
+        transaction: {
+          findUnique: jest.fn().mockResolvedValue({
+            transactionId: "TXN-001",
+            status: "PENDING",
+            type: "TRANSFER",
+            fromAccountId: "acc-frozen",
+            toAccountId: "acc-target",
+            amount: BigInt(1000),
+            fee: BigInt(0),
+            description: "Pending transfer",
+          }),
+        },
+        account: {
+          findUnique: jest.fn().mockResolvedValue({ status: "FROZEN" }),
+        },
+      }),
+    );
+
+    await expect(
+      TransactionService.processTransaction("TXN-001"),
+    ).rejects.toMatchObject({
+      code: "ACCOUNT_FROZEN",
+      statusCode: 403,
+    });
+
+    expect(prisma.transaction.update).toHaveBeenCalledWith({
+      where: { transactionId: "TXN-001" },
+      data: {
+        status: "FAILED",
+        failureReason:
+          "ACCOUNT FROZEN, YOU ARE UNABLE TO MAKE TRANSFER, CONTACT THE CUSTOMER CARE IN THE LIVE CHAT.",
+      },
+    });
   });
 });

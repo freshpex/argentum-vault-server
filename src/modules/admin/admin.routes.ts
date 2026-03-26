@@ -11,7 +11,7 @@ const router = Router();
 // All admin routes require authentication + ADMIN role
 router.use(AuthMiddleware.verify);
 router.use(AuthMiddleware.verifyAndLoadUser);
-router.use(AuthMiddleware.requireRole("ADMIN", "SUPER_ADMIN"));
+router.use(AuthMiddleware.requireRole("ADMIN"));
 
 // ============================================================================
 // DASHBOARD ANALYTICS
@@ -102,12 +102,17 @@ router.delete(
 router.post(
   "/accounts/:id/freeze",
   asyncHandler(async (req: Request, res: Response) => {
+    const { reason } = z
+      .object({ reason: z.string().max(500).optional() })
+      .parse(req.body || {});
+
     const account = await AccountService.toggleFreeze(
       req.params.id as string,
       req.user!.id,
       req.user?.role === "ADMIN"
         ? req.user.role
         : "CUSTOMER",
+      reason,
     );
 
     res.json({

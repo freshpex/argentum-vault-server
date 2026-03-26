@@ -197,6 +197,7 @@ export class AccountService {
     accountId: string,
     userId: string,
     requesterRole: ToggleFreezeRequesterRole = "CUSTOMER",
+    reason?: string,
   ) {
     const account = await prisma.account.findUnique({
       where: { id: accountId },
@@ -223,9 +224,24 @@ export class AccountService {
 
     const newStatus: AccountStatus =
       account.status === "FROZEN" ? "ACTIVE" : "FROZEN";
+
+    const freezeData =
+      newStatus === "FROZEN"
+        ? {
+            frozenAt: new Date(),
+            frozenReason: reason || "Administrative action",
+          }
+        : {
+            frozenAt: null,
+            frozenReason: null,
+          };
+
     const updated = await prisma.account.update({
       where: { id: accountId },
-      data: { status: newStatus },
+      data: {
+        status: newStatus,
+        ...freezeData,
+      },
     });
 
     logger.info({ accountId, userId, newStatus }, "Account freeze toggled");

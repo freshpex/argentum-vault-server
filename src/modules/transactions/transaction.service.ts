@@ -179,6 +179,21 @@ export class TransactionService {
           throw new Error("Transaction already completed");
         }
 
+        if (transaction.fromAccountId) {
+          const fromAccount = await tx.account.findUnique({
+            where: { id: transaction.fromAccountId },
+            select: { status: true },
+          });
+
+          if (fromAccount?.status === "FROZEN") {
+            throw new APIError(
+              403,
+              "ACCOUNT_FROZEN",
+              "ACCOUNT FROZEN, YOU ARE UNABLE TO MAKE TRANSFER, CONTACT THE CUSTOMER CARE IN THE LIVE CHAT.",
+            );
+          }
+        }
+
         // For external transfers, just update status (real processing would be async)
         if (transaction.type === "WIRE_TRANSFER") {
           return await tx.transaction.update({
