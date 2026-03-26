@@ -20,8 +20,24 @@ const DEFAULT_ORIGINS = [
 const normalizeOrigin = (origin: string): string =>
   origin.trim().replace(/\/$/, "");
 
+const splitOrigins = (value?: string): string[] => {
+  if (!value) return [];
+
+  return value
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+};
+
 const getAllowedOrigins = (): string[] => {
-  return Array.from(new Set(DEFAULT_ORIGINS.map(normalizeOrigin)));
+  const envOrigins = [
+    ...splitOrigins(process.env.CORS_ORIGIN),
+    ...splitOrigins(process.env.FRONTEND_URL),
+  ];
+
+  return Array.from(
+    new Set([...DEFAULT_ORIGINS, ...envOrigins].map(normalizeOrigin)),
+  );
 };
 
 const isOriginAllowed = (origin: string): boolean => {
