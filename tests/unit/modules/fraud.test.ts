@@ -1,5 +1,4 @@
 // tests/unit/modules/fraud.test.ts
-import { FraudService } from '@modules/fraud/fraud.service';
 
 // Mock Prisma
 jest.mock('@config/database', () => ({

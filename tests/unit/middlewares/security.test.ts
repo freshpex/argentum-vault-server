@@ -2,53 +2,54 @@
 import { BruteForceProtection } from '@middlewares/security';
 
 describe('BruteForceProtection', () => {
-  let protection: BruteForceProtection;
-
   beforeEach(() => {
-    protection = new BruteForceProtection(5, 15 * 60 * 1000); // 5 attempts, 15 min window
+    BruteForceProtection.reset('test-key');
+    BruteForceProtection.reset('blocked-key');
+    BruteForceProtection.reset('reset-key');
+    BruteForceProtection.reset('key-a');
+    BruteForceProtection.reset('key-b');
   });
 
-  it('should not block on first attempt', () => {
-    const result = protection.isBlocked('test-key');
-    expect(result).toBe(false);
+  it('should allow initial attempts under the threshold', () => {
+    const result = BruteForceProtection.check('test-key', 5, 15 * 60 * 1000);
+    expect(result).toBe(true);
   });
 
-  it('should track failed attempts', () => {
-    protection.recordFailedAttempt('test-key');
-    protection.recordFailedAttempt('test-key');
-    protection.recordFailedAttempt('test-key');
+  it('should track attempts and still allow before limit', () => {
+    BruteForceProtection.check('test-key', 5, 15 * 60 * 1000);
+    BruteForceProtection.check('test-key', 5, 15 * 60 * 1000);
+    const result = BruteForceProtection.check('test-key', 5, 15 * 60 * 1000);
 
-    // Still under the limit
-    expect(protection.isBlocked('test-key')).toBe(false);
+    expect(result).toBe(true);
   });
 
-  it('should block after max attempts exceeded', () => {
+  it('should block after max attempts reached', () => {
     const key = 'blocked-key';
 
     for (let i = 0; i < 5; i++) {
-      protection.recordFailedAttempt(key);
+      BruteForceProtection.check(key, 5, 15 * 60 * 1000);
     }
 
-    expect(protection.isBlocked(key)).toBe(true);
+    expect(BruteForceProtection.check(key, 5, 15 * 60 * 1000)).toBe(false);
   });
 
-  it('should reset after successful attempt', () => {
+  it('should reset attempts for an identifier', () => {
     const key = 'reset-key';
 
     for (let i = 0; i < 4; i++) {
-      protection.recordFailedAttempt(key);
+      BruteForceProtection.check(key, 5, 15 * 60 * 1000);
     }
 
-    protection.reset(key);
-    expect(protection.isBlocked(key)).toBe(false);
+    BruteForceProtection.reset(key);
+    expect(BruteForceProtection.check(key, 5, 15 * 60 * 1000)).toBe(true);
   });
 
   it('should track different keys independently', () => {
     for (let i = 0; i < 5; i++) {
-      protection.recordFailedAttempt('key-a');
+      BruteForceProtection.check('key-a', 5, 15 * 60 * 1000);
     }
 
-    expect(protection.isBlocked('key-a')).toBe(true);
-    expect(protection.isBlocked('key-b')).toBe(false);
+    expect(BruteForceProtection.check('key-a', 5, 15 * 60 * 1000)).toBe(false);
+    expect(BruteForceProtection.check('key-b', 5, 15 * 60 * 1000)).toBe(true);
   });
 });

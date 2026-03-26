@@ -2,6 +2,7 @@
 import { Router, Request, Response } from "express";
 import { z } from "zod";
 import { AdminService } from "./admin.service";
+import { AccountService } from "@modules/accounts/account.service";
 import { AuthMiddleware } from "@middlewares/auth";
 import { asyncHandler } from "@middlewares/errorHandler";
 
@@ -91,6 +92,29 @@ router.delete(
   asyncHandler(async (req: Request, res: Response) => {
     await AdminService.deleteUser(req.params.id as string, req.user!.id);
     res.json({ success: true, message: "User deactivated successfully" });
+  }),
+);
+
+// ============================================================================
+// ACCOUNT MANAGEMENT
+// ============================================================================
+
+router.post(
+  "/accounts/:id/freeze",
+  asyncHandler(async (req: Request, res: Response) => {
+    const account = await AccountService.toggleFreeze(
+      req.params.id as string,
+      req.user!.id,
+      req.user?.role === "ADMIN"
+        ? req.user.role
+        : "CUSTOMER",
+    );
+
+    res.json({
+      success: true,
+      data: account,
+      message: `Account ${account.status === "FROZEN" ? "frozen" : "unfrozen"} successfully`,
+    });
   }),
 );
 

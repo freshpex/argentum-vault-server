@@ -4,6 +4,7 @@ import { Prisma, TransactionType, TransactionStatus } from "@prisma/client";
 import { LedgerService } from "@modules/ledger/ledger.service";
 import { FraudService } from "@modules/fraud/fraud.service";
 import { logger } from "@utils/logger";
+import { APIError } from "@middlewares/errorHandler";
 import { v4 as uuidv4 } from "uuid";
 
 export interface CreateTransactionRequest {
@@ -48,7 +49,23 @@ export class TransactionService {
         });
 
         if (!fromAccount) {
-          throw new Error("From account not found");
+          throw new APIError(404, "ACCOUNT_NOT_FOUND", "From account not found");
+        }
+
+        if (fromAccount.userId !== userId) {
+          throw new APIError(
+            403,
+            "ACCOUNT_ACCESS_DENIED",
+            "You are not allowed to initiate transfers from this account",
+          );
+        }
+
+        if (fromAccount.status === "FROZEN") {
+          throw new APIError(
+            403,
+            "ACCOUNT_FROZEN",
+            "ACCOUNT FROZEN, YOU ARE UNABLE TO MAKE TRANSFER, CONTACT THE CUSTOMER CARE IN THE LIVE CHAT.",
+          );
         }
 
         // Validate to account
@@ -59,7 +76,7 @@ export class TransactionService {
           });
 
           if (!toAccount) {
-            throw new Error("To account not found");
+            throw new APIError(404, "ACCOUNT_NOT_FOUND", "To account not found");
           }
         }
 
@@ -70,7 +87,7 @@ export class TransactionService {
           });
 
           if (!beneficiary) {
-            throw new Error("Beneficiary not found");
+            throw new APIError(404, "BENEFICIARY_NOT_FOUND", "Beneficiary not found");
           }
         }
 
@@ -83,7 +100,11 @@ export class TransactionService {
         });
 
         if (fraud.action === "BLOCK") {
-          throw new Error("Transaction blocked by fraud detection");
+          throw new APIError(
+            403,
+            "TRANSACTION_BLOCKED_BY_FRAUD",
+            "Transaction blocked by fraud detection",
+          );
         }
 
         // Calculate fee by rail

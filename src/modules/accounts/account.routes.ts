@@ -114,6 +114,7 @@ router.post(
     const account = await AccountService.toggleFreeze(
       req.params.id as string,
       req.user!.id,
+      req.user?.role === "ADMIN" ? "ADMIN" : "CUSTOMER",
     );
     res.json({
       success: true,

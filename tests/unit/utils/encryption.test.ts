@@ -8,8 +8,10 @@ describe('EncryptionService', () => {
       const encrypted = EncryptionService.encrypt(plaintext);
 
       expect(encrypted).toBeDefined();
-      expect(encrypted).not.toBe(plaintext);
-      expect(encrypted).toContain(':'); // IV:authTag:ciphertext format
+      expect(encrypted.encrypted).toBeDefined();
+      expect(encrypted.encrypted).not.toBe(plaintext);
+      expect(encrypted).toHaveProperty('iv');
+      expect(encrypted).toHaveProperty('authTag');
 
       const decrypted = EncryptionService.decrypt(encrypted);
       expect(decrypted).toBe(plaintext);
@@ -68,7 +70,7 @@ describe('EncryptionService', () => {
   describe('masking functions', () => {
     it('should mask a card number correctly', () => {
       const masked = EncryptionService.maskCardNumber('4521000000004521');
-      expect(masked).toBe('****-****-****-4521');
+      expect(masked).toBe('**** **** **** 4521');
     });
 
     it('should mask an SSN correctly', () => {

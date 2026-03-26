@@ -4,6 +4,8 @@ import { logger } from "@utils/logger";
 import { APIError } from "@middlewares/errorHandler";
 import crypto from "crypto";
 
+type ToggleFreezeRequesterRole = "CUSTOMER" | "ADMIN";
+
 export class AccountService {
   private static serializeAccount<T extends { balance: bigint; availableBalance: bigint; monthlyFee: bigint }>(
     account: T,
@@ -191,12 +193,27 @@ export class AccountService {
   /**
    * Freeze / Unfreeze an account
    */
-  static async toggleFreeze(accountId: string, userId: string) {
-    const account = await prisma.account.findFirst({
-      where: { id: accountId, userId },
+  static async toggleFreeze(
+    accountId: string,
+    userId: string,
+    requesterRole: ToggleFreezeRequesterRole = "CUSTOMER",
+  ) {
+    const account = await prisma.account.findUnique({
+      where: { id: accountId },
     });
     if (!account)
       throw new APIError(404, "ACCOUNT_NOT_FOUND", "Account not found");
+
+    const canManageAnyAccount = requesterRole === "ADMIN";
+
+    if (!canManageAnyAccount && account.userId !== userId) {
+      throw new APIError(
+        403,
+        "ACCOUNT_ACCESS_DENIED",
+        "You are not allowed to manage this account",
+      );
+    }
+
     if (account.status === "CLOSED")
       throw new APIError(
         400,

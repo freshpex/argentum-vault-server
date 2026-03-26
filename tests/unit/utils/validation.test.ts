@@ -15,6 +15,7 @@ describe('Validation Schemas', () => {
       lastName: 'Doe',
       phone: '+1-555-123-4567',
       dateOfBirth: '1990-01-15',
+      agreeToTerms: true,
     };
 
     it('should accept valid registration data', () => {
@@ -87,8 +88,8 @@ describe('Validation Schemas', () => {
   describe('transferSchema', () => {
     it('should accept valid transfer data', () => {
       const result = transferSchema.safeParse({
-        fromAccountId: '550e8400-e29b-41d4-a716-446655440000',
-        toAccountId: '550e8400-e29b-41d4-a716-446655440001',
+        fromAccountId: 'clx0fromaccount000000000001',
+        toAccountId: 'clx0toaccount00000000000002',
         amount: 100.50,
         description: 'Rent payment',
       });
@@ -97,8 +98,8 @@ describe('Validation Schemas', () => {
 
     it('should reject zero amount', () => {
       const result = transferSchema.safeParse({
-        fromAccountId: '550e8400-e29b-41d4-a716-446655440000',
-        toAccountId: '550e8400-e29b-41d4-a716-446655440001',
+        fromAccountId: 'clx0fromaccount000000000001',
+        toAccountId: 'clx0toaccount00000000000002',
         amount: 0,
         description: 'Zero transfer',
       });
@@ -107,8 +108,8 @@ describe('Validation Schemas', () => {
 
     it('should reject negative amount', () => {
       const result = transferSchema.safeParse({
-        fromAccountId: '550e8400-e29b-41d4-a716-446655440000',
-        toAccountId: '550e8400-e29b-41d4-a716-446655440001',
+        fromAccountId: 'clx0fromaccount000000000001',
+        toAccountId: 'clx0toaccount00000000000002',
         amount: -50,
         description: 'Negative transfer',
       });
