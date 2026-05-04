@@ -21,7 +21,8 @@ export interface CreateTransactionRequest {
     | "INTERNATIONAL"
     | "CRYPTO"
     | "PAYPAL_DEPOSIT"
-    | "INTERNATIONAL_DEPOSIT";
+    | "INTERNATIONAL_DEPOSIT"
+    | "WITHDRAWAL";
   railMetadata?: Record<string, string>;
   requiresApproval?: boolean;
 }
@@ -216,6 +217,28 @@ export class TransactionService {
             toAmount: transaction.amount,
             description: transaction.description,
             fee: transaction.fee,
+          });
+        } else if (transaction.fromAccountId && !transaction.toAccountId) {
+          // Debit-only transactions (withdrawals, fees)
+          await LedgerService.createEntry({
+            transactionId,
+            accountId: transaction.fromAccountId,
+            type: "DEBIT",
+            amount: transaction.amount + (transaction.fee || 0n),
+            description: transaction.description,
+            reference: transaction.reference || undefined,
+            recordedBy: approvedBy || "SYSTEM",
+          });
+        } else if (!transaction.fromAccountId && transaction.toAccountId) {
+          // Credit-only transactions (deposits)
+          await LedgerService.createEntry({
+            transactionId,
+            accountId: transaction.toAccountId,
+            type: "CREDIT",
+            amount: transaction.amount,
+            description: transaction.description,
+            reference: transaction.reference || undefined,
+            recordedBy: approvedBy || "SYSTEM",
           });
         }
 

@@ -22,8 +22,11 @@ export interface AuthResponse {
     lastName: string;
     role?: string;
     status?: string;
+    accountStatus?: string;
     kycStatus?: string;
     mfaEnabled?: boolean;
+    avatarKey?: string | null;
+    hasTransactionPin?: boolean;
   };
 }
 
@@ -64,6 +67,7 @@ export class AuthService {
           dateOfBirth: validated.dateOfBirth,
           phone: validated.phone,
           status: "PENDING_VERIFICATION",
+          accountStatus: "ACTIVE",
           role: "CUSTOMER",
         },
       });
@@ -111,6 +115,7 @@ export class AuthService {
           data: {
             email: validated.email,
             ipAddress,
+            userAgent,
             success: false,
             reason: "USER_NOT_FOUND",
           },
@@ -122,6 +127,10 @@ export class AuthService {
       // Check account status
       if (user.status !== "ACTIVE") {
         throw new Error(`Account is ${user.status}`);
+      }
+
+      if (user.accountStatus !== "ACTIVE") {
+        throw new Error(`Account is ${user.accountStatus}`);
       }
 
       // Verify password
@@ -138,6 +147,7 @@ export class AuthService {
             userId: user.id,
             email: user.email,
             ipAddress,
+            userAgent,
             success: false,
             reason: "INVALID_PASSWORD",
           },
@@ -208,6 +218,7 @@ export class AuthService {
           userId: user.id,
           email: user.email,
           ipAddress,
+          userAgent,
           success: true,
         },
       });
@@ -233,8 +244,11 @@ export class AuthService {
           lastName: user.lastName,
           role: user.role,
           status: user.status,
+          accountStatus: user.accountStatus,
           kycStatus: user.kycStatus,
           mfaEnabled: user.mfaEnabled,
+          avatarKey: user.avatarKey ?? null,
+          hasTransactionPin: Boolean(user.transactionPinHash),
         },
       };
     } catch (error) {

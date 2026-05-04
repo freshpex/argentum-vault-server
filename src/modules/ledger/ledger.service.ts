@@ -12,6 +12,7 @@ interface LedgerEntryInput {
   description: string;
   reference?: string;
   recordedBy?: string;
+  allowNegative?: boolean;
 }
 
 interface DoubleEntryTransaction {
@@ -22,6 +23,7 @@ interface DoubleEntryTransaction {
   toAmount: bigint;
   description: string;
   fee?: bigint;
+  allowNegative?: boolean;
 }
 
 /**
@@ -38,106 +40,114 @@ export class LedgerService {
    * Create a double-entry transaction
    * Ensures debits equal credits, maintains account balances
    */
-  static async createDoubleEntry(transaction: DoubleEntryTransaction) {
+  static async createDoubleEntry(
+    transaction: DoubleEntryTransaction,
+    tx?: Prisma.TransactionClient,
+  ) {
     const transactionId = transaction.transactionId || uuidv4();
+    const run = async (client: Prisma.TransactionClient) => {
+      // Validate accounts exist
+      const [fromAccount, toAccount] = await Promise.all([
+        client.account.findUnique({ where: { id: transaction.fromAccountId } }),
+        client.account.findUnique({ where: { id: transaction.toAccountId } }),
+      ]);
+
+      if (!fromAccount || !toAccount) {
+        throw new Error("One or both accounts not found");
+      }
+
+      // Get current balances
+      const fromLedger = await client.ledgerEntry.findFirst({
+        where: { accountId: transaction.fromAccountId },
+        orderBy: { createdAt: "desc" },
+        select: { balance: true },
+      });
+
+      const toLedger = await client.ledgerEntry.findFirst({
+        where: { accountId: transaction.toAccountId },
+        orderBy: { createdAt: "desc" },
+        select: { balance: true },
+      });
+
+      const fromBalance = fromLedger?.balance ?? BigInt(0);
+      const toBalance = toLedger?.balance ?? BigInt(0);
+      const fee = transaction.fee || BigInt(0);
+      const totalDebit = transaction.fromAmount + fee;
+
+      // Check sufficient funds
+      if (!transaction.allowNegative && fromBalance < totalDebit) {
+        throw new Error("Insufficient funds");
+      }
+
+      // Calculate new balances
+      const fromNewBalance = fromBalance - totalDebit;
+      const toNewBalance = toBalance + transaction.toAmount;
+
+      // Create ledger entries
+      const [debitEntry, creditEntry] = await Promise.all([
+        // Debit from-account
+        client.ledgerEntry.create({
+          data: {
+            ledgerId: `${transactionId}-DEBIT`,
+            transactionId: transactionId,
+            accountId: transaction.fromAccountId,
+            type: "DEBIT",
+            amount: totalDebit,
+            balance: fromNewBalance,
+            description: transaction.description,
+          },
+        }),
+        // Credit to-account
+        client.ledgerEntry.create({
+          data: {
+            ledgerId: `${transactionId}-CREDIT`,
+            transactionId: transactionId,
+            accountId: transaction.toAccountId,
+            type: "CREDIT",
+            amount: transaction.toAmount,
+            balance: toNewBalance,
+            description: transaction.description,
+          },
+        }),
+      ]);
+
+      // Update account balances
+      await Promise.all([
+        client.account.update({
+          where: { id: transaction.fromAccountId },
+          data: { balance: fromNewBalance, availableBalance: fromNewBalance },
+        }),
+        client.account.update({
+          where: { id: transaction.toAccountId },
+          data: { balance: toNewBalance, availableBalance: toNewBalance },
+        }),
+      ]);
+
+      logger.info(
+        {
+          transactionId,
+          from: transaction.fromAccountId,
+          to: transaction.toAccountId,
+          amount: transaction.fromAmount.toString(),
+          fee: fee.toString(),
+        },
+        "Double-entry transaction created",
+      );
+
+      return {
+        transactionId,
+        debitEntry,
+        creditEntry,
+        fromNewBalance,
+        toNewBalance,
+      };
+    };
 
     try {
-      return await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-        // Validate accounts exist
-        const [fromAccount, toAccount] = await Promise.all([
-          tx.account.findUnique({ where: { id: transaction.fromAccountId } }),
-          tx.account.findUnique({ where: { id: transaction.toAccountId } }),
-        ]);
-
-        if (!fromAccount || !toAccount) {
-          throw new Error("One or both accounts not found");
-        }
-
-        // Get current balances
-        const fromLedger = await tx.ledgerEntry.findFirst({
-          where: { accountId: transaction.fromAccountId },
-          orderBy: { createdAt: "desc" },
-          select: { balance: true },
-        });
-
-        const toLedger = await tx.ledgerEntry.findFirst({
-          where: { accountId: transaction.toAccountId },
-          orderBy: { createdAt: "desc" },
-          select: { balance: true },
-        });
-
-        const fromBalance = fromLedger?.balance ?? BigInt(0);
-        const toBalance = toLedger?.balance ?? BigInt(0);
-
-        // Check sufficient funds
-        if (fromBalance < transaction.fromAmount) {
-          throw new Error("Insufficient funds");
-        }
-
-        // Calculate new balances
-        const fromNewBalance =
-          fromBalance - transaction.fromAmount - (transaction.fee || BigInt(0));
-        const toNewBalance = toBalance + transaction.toAmount;
-
-        // Create ledger entries
-        const [debitEntry, creditEntry] = await Promise.all([
-          // Debit from-account
-          tx.ledgerEntry.create({
-            data: {
-              ledgerId: `${transactionId}-DEBIT`,
-              transactionId: transactionId,
-              accountId: transaction.fromAccountId,
-              type: "DEBIT",
-              amount: transaction.fromAmount + (transaction.fee || BigInt(0)),
-              balance: fromNewBalance,
-              description: transaction.description,
-            },
-          }),
-          // Credit to-account
-          tx.ledgerEntry.create({
-            data: {
-              ledgerId: `${transactionId}-CREDIT`,
-              transactionId: transactionId,
-              accountId: transaction.toAccountId,
-              type: "CREDIT",
-              amount: transaction.toAmount,
-              balance: toNewBalance,
-              description: transaction.description,
-            },
-          }),
-        ]);
-
-        // Update account balances
-        await Promise.all([
-          tx.account.update({
-            where: { id: transaction.fromAccountId },
-            data: { balance: fromNewBalance },
-          }),
-          tx.account.update({
-            where: { id: transaction.toAccountId },
-            data: { balance: toNewBalance },
-          }),
-        ]);
-
-        logger.info(
-          {
-            transactionId,
-            from: transaction.fromAccountId,
-            to: transaction.toAccountId,
-            amount: transaction.fromAmount.toString(),
-            fee: (transaction.fee || BigInt(0)).toString(),
-          },
-          "Double-entry transaction created",
-        );
-
-        return {
-          transactionId,
-          debitEntry,
-          creditEntry,
-          fromNewBalance,
-          toNewBalance,
-        };
-      });
+      if (tx) {
+        return await run(tx);
+      }
+      return await prisma.$transaction(async (innerTx) => run(innerTx));
     } catch (error) {
       logger.error(error, "Failed to create double-entry transaction");
       throw error;
@@ -147,9 +157,12 @@ export class LedgerService {
   /**
    * Create single ledger entry (internal operations)
    */
-  static async createEntry(input: LedgerEntryInput) {
-    try {
-      const account = await prisma.account.findUnique({
+  static async createEntry(
+    input: LedgerEntryInput,
+    tx?: Prisma.TransactionClient,
+  ) {
+    const run = async (client: Prisma.TransactionClient) => {
+      const account = await client.account.findUnique({
         where: { id: input.accountId },
         select: { balance: true },
       });
@@ -162,33 +175,38 @@ export class LedgerService {
           ? account.balance - input.amount
           : account.balance + input.amount;
 
-      if (input.type === "DEBIT" && newBalance < 0n) {
+      if (input.type === "DEBIT" && newBalance < 0n && !input.allowNegative) {
         throw new Error("Insufficient funds");
       }
 
-      return await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-        const entry = await tx.ledgerEntry.create({
-          data: {
-            ledgerId: uuidv4(),
-            transactionId: input.transactionId,
-            accountId: input.accountId,
-            type: input.type,
-            amount: input.amount,
-            balance: newBalance,
-            description: input.description,
-            reference: input.reference,
-            recordedBy: input.recordedBy,
-          },
-        });
-
-        // Update account balance
-        await tx.account.update({
-          where: { id: input.accountId },
-          data: { balance: newBalance },
-        });
-
-        return entry;
+      const entry = await client.ledgerEntry.create({
+        data: {
+          ledgerId: uuidv4(),
+          transactionId: input.transactionId,
+          accountId: input.accountId,
+          type: input.type,
+          amount: input.amount,
+          balance: newBalance,
+          description: input.description,
+          reference: input.reference,
+          recordedBy: input.recordedBy,
+        },
       });
+
+      // Update account balance
+      await client.account.update({
+        where: { id: input.accountId },
+        data: { balance: newBalance, availableBalance: newBalance },
+      });
+
+      return entry;
+    };
+
+    try {
+      if (tx) {
+        return await run(tx);
+      }
+      return await prisma.$transaction(async (innerTx) => run(innerTx));
     } catch (error) {
       logger.error(error, "Failed to create ledger entry");
       throw error;

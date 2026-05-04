@@ -13,6 +13,7 @@ const DEFAULT_ORIGINS = [
   "https://argentumvault.vercel.app",
   "https://firstmax.vercel.app",
   "https://firstmaxenterprise.vercel.app",
+  "https://*.vercel.app",
   "http://localhost:5173",
   "http://localhost:3000",
 ];
@@ -27,6 +28,18 @@ const splitOrigins = (value?: string): string[] => {
     .split(",")
     .map((origin) => origin.trim())
     .filter(Boolean);
+};
+
+const originMatchesPattern = (origin: string, pattern: string): boolean => {
+  if (!pattern.includes("*")) {
+    return origin === pattern;
+  }
+
+  const escaped = pattern
+    .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*/g, ".*");
+
+  return new RegExp(`^${escaped}$`, "i").test(origin);
 };
 
 const getAllowedOrigins = (): string[] => {
@@ -44,7 +57,9 @@ const isOriginAllowed = (origin: string): boolean => {
   const normalizedOrigin = normalizeOrigin(origin);
   const allowedOrigins = getAllowedOrigins();
 
-  return allowedOrigins.includes(normalizedOrigin);
+  return allowedOrigins.some((allowedOrigin) =>
+    originMatchesPattern(normalizedOrigin, allowedOrigin),
+  );
 };
 
 export const corsMiddleware = cors({

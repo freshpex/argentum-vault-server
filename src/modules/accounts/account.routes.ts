@@ -110,11 +110,12 @@ router.patch(
  */
 router.post(
   "/:id/freeze",
+  AuthMiddleware.requireRole("ADMIN"),
   asyncHandler(async (req: Request, res: Response) => {
     const account = await AccountService.toggleFreeze(
       req.params.id as string,
       req.user!.id,
-      req.user?.role === "ADMIN" ? "ADMIN" : "CUSTOMER",
+      req.user?.role === "ADMIN" ? "ADMIN" : undefined,
     );
     res.json({
       success: true,

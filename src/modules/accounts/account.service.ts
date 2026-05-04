@@ -4,7 +4,7 @@ import { logger } from "@utils/logger";
 import { APIError } from "@middlewares/errorHandler";
 import crypto from "crypto";
 
-type ToggleFreezeRequesterRole = "CUSTOMER" | "ADMIN";
+type ToggleFreezeRequesterRole = "ADMIN" | "SUPER_ADMIN" | "CUSTOMER";
 
 export class AccountService {
   private static serializeAccount<T extends { balance: bigint; availableBalance: bigint; monthlyFee: bigint }>(
@@ -196,7 +196,7 @@ export class AccountService {
   static async toggleFreeze(
     accountId: string,
     userId: string,
-    requesterRole: ToggleFreezeRequesterRole = "CUSTOMER",
+    requesterRole: ToggleFreezeRequesterRole = "ADMIN",
     reason?: string,
   ) {
     const account = await prisma.account.findUnique({
@@ -205,7 +205,8 @@ export class AccountService {
     if (!account)
       throw new APIError(404, "ACCOUNT_NOT_FOUND", "Account not found");
 
-    const canManageAnyAccount = requesterRole === "ADMIN";
+    const canManageAnyAccount =
+      requesterRole === "ADMIN" || requesterRole === "SUPER_ADMIN";
 
     if (!canManageAnyAccount && account.userId !== userId) {
       throw new APIError(

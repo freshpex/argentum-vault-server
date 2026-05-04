@@ -4,6 +4,8 @@ import { asyncHandler } from "@middlewares/errorHandler";
 import { TransactionService } from "./transaction.service";
 import { TransactionType } from "@prisma/client";
 import { z } from "zod";
+import { UserService } from "@modules/users/user.service";
+import { APIError } from "@middlewares/errorHandler";
 
 const router = Router();
 
@@ -27,6 +29,7 @@ export const transferRailSchema = z.enum([
   "CRYPTO",
   "PAYPAL_DEPOSIT",
   "INTERNATIONAL_DEPOSIT",
+  "WITHDRAWAL",
 ]);
 
 export type TransferRail = z.infer<typeof transferRailSchema>;
@@ -49,6 +52,7 @@ const createTransactionSchema = z.object({
   railType: transferRailSchema.default("INTERNAL"),
   railMetadata: z.record(z.string(), z.string().max(200)).optional(),
   requiresApproval: z.boolean().optional(),
+  pin: z.string().min(4).max(8).optional(),
 });
 
 const listTransactionsSchema = z.object({
@@ -74,6 +78,13 @@ router.post(
   asyncHandler(async (req: Request, res: Response) => {
     const data = createTransactionSchema.parse(req.body);
     const userId = (req as any).user.id;
+
+    if (data.type === "WITHDRAWAL") {
+      if (!data.pin) {
+        throw new APIError(400, "PIN_REQUIRED", "Transaction PIN is required");
+      }
+      await UserService.verifyTransactionPin(userId, data.pin);
+    }
 
     const transaction = await TransactionService.createTransaction(
       {

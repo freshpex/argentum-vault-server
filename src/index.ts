@@ -9,6 +9,7 @@ import {
   requestIdMiddleware,
   sanitizationMiddleware,
 } from "@middlewares/security";
+import { cacheControlMiddleware } from "@middlewares/cache";
 import { errorHandler } from "@middlewares/errorHandler";
 import authRoutes from "@modules/auth/auth.routes";
 import accountRoutes from "@modules/accounts/account.routes";
@@ -25,6 +26,8 @@ import adminRoutes from "@modules/admin/admin.routes";
 const app = express();
 const PORT = process.env.PORT || 3001;
 
+app.set("etag", "strong");
+
 // ============================================================================
 // GLOBAL MIDDLEWARE
 // ============================================================================
@@ -35,6 +38,9 @@ app.use(helmetMiddleware);
 
 // Request ID for tracing
 app.use(requestIdMiddleware);
+
+// Cache-control headers with ETag revalidation
+app.use(cacheControlMiddleware);
 
 // Rate limiting
 app.use(createRateLimiter(15 * 60 * 1000, 100));

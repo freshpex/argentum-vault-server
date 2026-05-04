@@ -18,9 +18,12 @@ export class UserService {
         dateOfBirth: true,
         role: true,
         status: true,
+        accountStatus: true,
         kycStatus: true,
         mfaEnabled: true,
         lastLoginAt: true,
+        avatarKey: true,
+        transactionPinHash: true,
         createdAt: true,
         addresses: { orderBy: { createdAt: "desc" }, take: 1 },
         _count: {
@@ -30,7 +33,11 @@ export class UserService {
     });
 
     if (!user) throw new APIError(404, "NOT_FOUND", "User not found");
-    return user;
+    return {
+      ...user,
+      transactionPinHash: undefined,
+      hasTransactionPin: Boolean(user.transactionPinHash),
+    };
   }
 
   static async updateProfile(
@@ -153,6 +160,7 @@ export class UserService {
           phone: true,
           role: true,
           status: true,
+          accountStatus: true,
           kycStatus: true,
           mfaEnabled: true,
           lastLoginAt: true,
@@ -205,6 +213,9 @@ export class UserService {
       passwordHash: undefined,
       mfaSecret: undefined,
       mfaBackupCodes: undefined,
+      transactionPinHash: undefined,
+      bankingAuthCodeHash: undefined,
+      hasTransactionPin: Boolean(user.transactionPinHash),
       accounts: user.accounts.map((a) => ({
         ...a,
         balance: Number(a.balance),
@@ -378,6 +389,7 @@ export class UserService {
         select: {
           id: true,
           ipAddress: true,
+          userAgent: true,
           success: true,
           reason: true,
           createdAt: true,
@@ -467,5 +479,70 @@ export class UserService {
         data: { isRevoked: true, revokedAt: new Date(), expiresAt: new Date() },
       });
     });
+  }
+
+  static async setTransactionPin(
+    userId: string,
+    pin: string,
+    currentPin?: string,
+  ) {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { transactionPinHash: true },
+    });
+
+    if (!user) throw new APIError(404, "NOT_FOUND", "User not found");
+
+    if (!/^\d{4,8}$/.test(pin)) {
+      throw new APIError(
+        400,
+        "INVALID_PIN",
+        "PIN must be 4-8 digits",
+      );
+    }
+
+    if (user.transactionPinHash) {
+      if (!currentPin) {
+        throw new APIError(400, "PIN_REQUIRED", "Current PIN is required");
+      }
+
+      const valid = await PasswordService.verify(
+        currentPin,
+        user.transactionPinHash,
+      );
+
+      if (!valid) {
+        throw new APIError(403, "INVALID_PIN", "Current PIN is incorrect");
+      }
+    }
+
+    const pinHash = await PasswordService.hash(pin);
+
+    await prisma.user.update({
+      where: { id: userId },
+      data: { transactionPinHash: pinHash, transactionPinSetAt: new Date() },
+    });
+
+    logger.info({ userId }, "Transaction PIN updated");
+    return { hasTransactionPin: true };
+  }
+
+  static async verifyTransactionPin(userId: string, pin: string) {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { transactionPinHash: true },
+    });
+
+    if (!user) throw new APIError(404, "NOT_FOUND", "User not found");
+    if (!user.transactionPinHash) {
+      throw new APIError(400, "PIN_NOT_SET", "Transaction PIN not set");
+    }
+
+    const valid = await PasswordService.verify(pin, user.transactionPinHash);
+    if (!valid) {
+      throw new APIError(403, "INVALID_PIN", "Invalid transaction PIN");
+    }
+
+    return true;
   }
 }

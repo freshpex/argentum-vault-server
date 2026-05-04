@@ -1,6 +1,7 @@
 // src/modules/admin/admin.routes.ts
 import { Router, Request, Response } from "express";
 import { z } from "zod";
+import { TransactionType, AccountLifecycleStatus } from "@prisma/client";
 import { AdminService } from "./admin.service";
 import { AccountService } from "@modules/accounts/account.service";
 import { AuthMiddleware } from "@middlewares/auth";
@@ -53,6 +54,196 @@ router.get(
 );
 
 router.patch(
+  "/users/:id",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({
+      firstName: z.string().min(2).max(50).optional(),
+      lastName: z.string().min(2).max(50).optional(),
+      email: z.string().email().max(255).optional(),
+      phone: z.string().min(10).max(20).optional(),
+      dateOfBirth: z.coerce.date().optional(),
+      address: z
+        .object({
+          line1: z.string().min(1).max(200),
+          line2: z.string().max(200).optional(),
+          city: z.string().min(1).max(100),
+          state: z.string().min(1).max(100),
+          postalCode: z.string().min(3).max(20),
+          country: z.string().min(1).max(100),
+        })
+        .optional(),
+    });
+    const data = schema.parse(req.body || {});
+    const updated = await AdminService.updateUserDetails(
+      req.params.id as string,
+      data,
+      req.user!.id,
+    );
+    res.json({ success: true, data: updated });
+  }),
+);
+
+router.patch(
+  "/users/:id/avatar",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({ avatarKey: z.string().min(3).max(255) });
+    const { avatarKey } = schema.parse(req.body);
+    const updated = await AdminService.updateUserAvatar(
+      req.params.id as string,
+      avatarKey,
+      req.user!.id,
+    );
+    res.json({ success: true, data: updated });
+  }),
+);
+
+router.patch(
+  "/users/:id/account-status",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({
+      accountStatus: z.nativeEnum(AccountLifecycleStatus),
+      reason: z.string().max(500).optional(),
+    });
+    const { accountStatus, reason } = schema.parse(req.body);
+    const updated = await AdminService.updateAccountStatus(
+      req.params.id as string,
+      accountStatus,
+      req.user!.id,
+      reason,
+    );
+    res.json({ success: true, data: updated });
+  }),
+);
+
+router.post(
+  "/users/:id/credit",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({
+      accountId: z.string().min(1),
+      amount: z.coerce.number().positive(),
+      note: z.string().max(500).optional(),
+      reference: z.string().max(100).optional(),
+    });
+    const data = schema.parse(req.body);
+    const tx = await AdminService.creditUserAccount(
+      req.params.id as string,
+      req.user!.id,
+      data,
+    );
+    res.json({ success: true, data: tx });
+  }),
+);
+
+router.post(
+  "/users/:id/debit",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({
+      accountId: z.string().min(1),
+      amount: z.coerce.number().positive(),
+      note: z.string().max(500).optional(),
+      reference: z.string().max(100).optional(),
+      allowNegative: z.boolean().optional(),
+    });
+    const data = schema.parse(req.body);
+    const tx = await AdminService.debitUserAccount(
+      req.params.id as string,
+      req.user!.id,
+      data,
+    );
+    res.json({ success: true, data: tx });
+  }),
+);
+
+router.post(
+  "/users/:id/transactions",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({
+      type: z.nativeEnum(TransactionType),
+      amount: z.coerce.number().positive(),
+      description: z.string().min(1).max(500),
+      reference: z.string().max(100).optional(),
+      fromAccountId: z.string().min(1).optional(),
+      toAccountId: z.string().min(1).optional(),
+      timestamp: z.coerce.date().optional(),
+      allowNegative: z.boolean().optional(),
+    });
+    const data = schema.parse(req.body);
+    const tx = await AdminService.createManualTransaction(
+      req.params.id as string,
+      req.user!.id,
+      data,
+    );
+    res.json({ success: true, data: tx });
+  }),
+);
+
+router.post(
+  "/users/:id/reset-password",
+  asyncHandler(async (req: Request, res: Response) => {
+    const result = await AdminService.resetUserPassword(
+      req.params.id as string,
+      req.user!.id,
+    );
+    res.json({ success: true, data: result });
+  }),
+);
+
+router.patch(
+  "/users/:id/password",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({ newPassword: z.string().min(12) });
+    const { newPassword } = schema.parse(req.body);
+    await AdminService.overrideUserPassword(
+      req.params.id as string,
+      newPassword,
+      req.user!.id,
+    );
+    res.json({ success: true });
+  }),
+);
+
+router.post(
+  "/users/:id/banking-auth-code",
+  asyncHandler(async (req: Request, res: Response) => {
+    const result = await AdminService.generateBankingAuthCode(
+      req.params.id as string,
+      req.user!.id,
+    );
+    res.json({ success: true, data: result });
+  }),
+);
+
+router.post(
+  "/users/:id/send-email",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({
+      subject: z.string().min(2).max(150),
+      message: z.string().min(5).max(2000),
+    });
+    const { subject, message } = schema.parse(req.body);
+    const result = await AdminService.sendUserEmail(
+      req.params.id as string,
+      subject,
+      message,
+      req.user!.id,
+    );
+    res.json({ success: true, data: result });
+  }),
+);
+
+router.get(
+  "/users/:id/login-activity",
+  asyncHandler(async (req: Request, res: Response) => {
+    const limit = Math.min(parseInt(req.query.limit as string) || 20, 100);
+    const data = await AdminService.getUserLoginActivity(
+      req.params.id as string,
+      limit,
+    );
+    res.json({ success: true, data });
+  }),
+);
+
+router.patch(
   "/users/:id/status",
   asyncHandler(async (req: Request, res: Response) => {
     const schema = z.object({
@@ -90,7 +281,8 @@ router.patch(
 router.delete(
   "/users/:id",
   asyncHandler(async (req: Request, res: Response) => {
-    await AdminService.deleteUser(req.params.id as string, req.user!.id);
+    const hardDelete = String(req.query.hard || "false") === "true";
+    await AdminService.deleteUser(req.params.id as string, req.user!.id, hardDelete);
     res.json({ success: true, message: "User deactivated successfully" });
   }),
 );

@@ -119,6 +119,23 @@ router.post(
   }),
 );
 
+router.post(
+  "/me/security/pin",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({
+      pin: z.string().min(4).max(8),
+      currentPin: z.string().min(4).max(8).optional(),
+    });
+    const data = schema.parse(req.body);
+    const result = await UserService.setTransactionPin(
+      req.user!.id,
+      data.pin,
+      data.currentPin,
+    );
+    res.json({ success: true, data: result });
+  }),
+);
+
 /**
  * GET /api/users/me/notifications
  */

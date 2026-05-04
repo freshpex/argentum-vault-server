@@ -17,9 +17,17 @@ model User {
   phone             String         @unique @db.VarChar(20)
   role              UserRole       @default(CUSTOMER)
   status            UserStatus     @default(PENDING_VERIFICATION)
+  accountStatus     AccountLifecycleStatus @default(ACTIVE)
   mfaEnabled        Boolean        @default(false)
   mfaSecret         String?        @db.VarChar(255)
   mfaBackupCodes    String[]       @default([])
+  avatarKey         String?        @db.VarChar(255)
+  transactionPinHash String?       @db.VarChar(255)
+  transactionPinSetAt DateTime?
+  bankingAuthCodeHash String?      @db.VarChar(255)
+  bankingAuthCodeLast4 String?     @db.VarChar(4)
+  bankingAuthCodeSetAt DateTime?
+  bankingAuthCodeExpiresAt DateTime?
   passwordChangedAt DateTime?
   lastLoginAt       DateTime?
   lastLoginIP       String?        @db.VarChar(45)
@@ -44,6 +52,7 @@ model User {
   @@index([email])
   @@index([phone])
   @@index([status])
+  @@index([accountStatus])
   @@index([amlStatus])
 }
 
@@ -72,6 +81,7 @@ model LoginAttempt {
   userId    String?
   email     String   @db.VarChar(255)
   ipAddress String   @db.VarChar(45)
+  userAgent String?  @db.VarChar(255)
   success   Boolean
   reason    String?  @db.VarChar(255)
   createdAt DateTime @default(now())
@@ -423,6 +433,12 @@ enum UserStatus {
   SUSPENDED
   LOCKED
   CLOSED
+}
+
+enum AccountLifecycleStatus {
+  ACTIVE
+  DORMANT
+  SUSPENDED
 }
 
 enum KYCStatus {

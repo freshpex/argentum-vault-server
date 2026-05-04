@@ -71,6 +71,16 @@ export class AuthMiddleware {
         return res.status(401).json({ error: "User not found" });
       }
 
+      if (user.status !== "ACTIVE") {
+        return res.status(403).json({ error: `Account is ${user.status}` });
+      }
+
+      if (user.accountStatus !== "ACTIVE") {
+        return res
+          .status(403)
+          .json({ error: `Account is ${user.accountStatus}` });
+      }
+
       (req as AuthenticatedRequest).userId = payload.userId;
       (req as AuthenticatedRequest).user = user;
       (req as AuthenticatedRequest).token = token;
