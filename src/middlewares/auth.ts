@@ -81,6 +81,10 @@ export class AuthMiddleware {
           .json({ error: `Account is ${user.accountStatus}` });
       }
 
+      if ((user as any).isBlocked) {
+        return res.status(403).json({ error: "Account is blocked" });
+      }
+
       (req as AuthenticatedRequest).userId = payload.userId;
       (req as AuthenticatedRequest).user = user;
       (req as AuthenticatedRequest).token = token;
@@ -107,6 +111,10 @@ export class AuthMiddleware {
         });
         if (!user || !allowedRoles.includes(user.role)) {
           return res.status(403).json({ error: "Insufficient permissions" });
+        }
+
+        if ((user as any).isBlocked) {
+          return res.status(403).json({ error: "Account is blocked" });
         }
 
         return next();

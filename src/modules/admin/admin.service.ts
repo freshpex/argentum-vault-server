@@ -158,6 +158,32 @@ export class AdminService {
     return `HIST-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
   }
 
+  private static async createAuditLog(
+    tx: Prisma.TransactionClient,
+    input: {
+      adminId: string;
+      action: Prisma.AuditLogUncheckedCreateInput["action"];
+      resourceType: string;
+      resourceId: string;
+      changes?: Record<string, unknown>;
+      result?: string;
+      errorMessage?: string;
+    },
+  ) {
+    await tx.auditLog.create({
+      data: {
+        userId: input.adminId,
+        action: input.action,
+        resourceType: input.resourceType,
+        resourceId: input.resourceId,
+        changes: input.changes ? JSON.stringify(input.changes) : undefined,
+        result: input.result ?? "SUCCESS",
+        ipAddress: "",
+        errorMessage: input.errorMessage,
+      },
+    });
+  }
+
   private static buildHistoryEvents(params: {
     startDate: Date;
     endDate: Date;
@@ -2112,6 +2138,270 @@ export class AdminService {
 
       logger.info({ documentId, userId: doc.userId, adminId, reason }, "KYC document rejected");
       return updatedDoc;
+    });
+  }
+
+  static async setUserKYCStatus(
+    userId: string,
+    status: "verified" | "pending" | "rejected",
+    adminId: string,
+    reason?: string,
+  ) {
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new APIError(404, "NOT_FOUND", "User not found");
+
+    const statusMap: Record<"verified" | "pending" | "rejected", KYCStatus> = {
+      verified: "APPROVED",
+      pending: "UNDER_REVIEW",
+      rejected: "REJECTED",
+    };
+
+    const newKycStatus = statusMap[status];
+
+    return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const updated = await tx.user.update({
+        where: { id: userId },
+        data: {
+          kycStatus: newKycStatus,
+          ...(newKycStatus === "APPROVED"
+            ? { kycApprovedAt: new Date(), status: "ACTIVE" }
+            : {}),
+        },
+      });
+
+      await AdminService.createAuditLog(tx, {
+        adminId,
+        action: "PROFILE_UPDATE",
+        resourceType: "USER",
+        resourceId: userId,
+        changes: {
+          action: "SET_KYC_STATUS",
+          oldStatus: user.kycStatus,
+          newStatus: newKycStatus,
+          reason,
+        },
+      });
+
+      return updated;
+    });
+  }
+
+  static async activateDormantAccount(userId: string, adminId: string, reason?: string) {
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new APIError(404, "NOT_FOUND", "User not found");
+
+    return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const updated = await tx.user.update({
+        where: { id: userId },
+        data: { accountStatus: "ACTIVE", status: "ACTIVE" },
+      });
+
+      await AdminService.createAuditLog(tx, {
+        adminId,
+        action: "ACCOUNT_CHANGE",
+        resourceType: "USER",
+        resourceId: userId,
+        changes: {
+          action: "ACTIVATE_DORMANT_ACCOUNT",
+          oldAccountStatus: user.accountStatus,
+          newAccountStatus: "ACTIVE",
+          reason,
+        },
+      });
+
+      return updated;
+    });
+  }
+
+  static async clearUserAccount(
+    userId: string,
+    adminId: string,
+    payload: { accountId: string; reason: string },
+  ) {
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new APIError(404, "NOT_FOUND", "User not found");
+
+    return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const account = await tx.account.findFirst({
+        where: { id: payload.accountId, userId },
+      });
+
+      if (!account) {
+        throw new APIError(404, "ACCOUNT_NOT_FOUND", "Account not found");
+      }
+
+      const currentBalance = account.balance;
+      if (currentBalance !== 0n) {
+        const transactionId = AdminService.generateTransactionId();
+
+        await tx.transaction.create({
+          data: {
+            transactionId,
+            fromAccountId: account.id,
+            toAccountId: null,
+            type: "DEBIT",
+            status: "COMPLETED",
+            amount: currentBalance,
+            fee: 0n,
+            description: `Admin clear account: ${payload.reason}`,
+            reference: "ADMIN_CLEAR_ACCOUNT",
+            createdBy: adminId,
+            approvedBy: adminId,
+            approvedAt: new Date(),
+            completedAt: new Date(),
+            currency: account.currency,
+          },
+        });
+
+        await tx.ledgerEntry.create({
+          data: {
+            ledgerId: `${transactionId}-CLEAR`,
+            transactionId,
+            accountId: account.id,
+            type: "DEBIT",
+            amount: currentBalance,
+            balance: 0n,
+            description: `Admin account clear: ${payload.reason}`,
+            reference: "ADMIN_CLEAR_ACCOUNT",
+            recordedBy: adminId,
+          },
+        });
+
+        await tx.account.update({
+          where: { id: account.id },
+          data: { balance: 0n, availableBalance: 0n },
+        });
+      }
+
+      await AdminService.createAuditLog(tx, {
+        adminId,
+        action: "ACCOUNT_CHANGE",
+        resourceType: "ACCOUNT",
+        resourceId: payload.accountId,
+        changes: {
+          action: "CLEAR_ACCOUNT",
+          previousBalance: currentBalance.toString(),
+          newBalance: "0",
+          reason: payload.reason,
+          userId,
+        },
+      });
+
+      return {
+        accountId: payload.accountId,
+        previousBalance: Number(currentBalance),
+        newBalance: 0,
+      };
+    });
+  }
+
+  static async setAccountUsageLimit(
+    userId: string,
+    adminId: string,
+    payload: { dailyLimit: number; monthlyLimit: number; reason?: string },
+  ) {
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new APIError(404, "NOT_FOUND", "User not found");
+
+    if (payload.dailyLimit > payload.monthlyLimit) {
+      throw new APIError(
+        400,
+        "INVALID_LIMITS",
+        "Daily limit cannot be greater than monthly limit",
+      );
+    }
+
+    return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const updated = await tx.user.update({
+        where: { id: userId },
+        data: {
+          dailyTransactionLimit: BigInt(Math.round(payload.dailyLimit * 100)),
+          monthlyTransactionLimit: BigInt(Math.round(payload.monthlyLimit * 100)),
+        },
+      });
+
+      await AdminService.createAuditLog(tx, {
+        adminId,
+        action: "ACCOUNT_CHANGE",
+        resourceType: "USER",
+        resourceId: userId,
+        changes: {
+          action: "SET_USAGE_LIMITS",
+          oldDailyLimit: user.dailyTransactionLimit.toString(),
+          oldMonthlyLimit: user.monthlyTransactionLimit.toString(),
+          newDailyLimit: updated.dailyTransactionLimit.toString(),
+          newMonthlyLimit: updated.monthlyTransactionLimit.toString(),
+          reason: payload.reason,
+        },
+      });
+
+      return {
+        userId,
+        dailyLimit: Number(updated.dailyTransactionLimit),
+        monthlyLimit: Number(updated.monthlyTransactionLimit),
+      };
+    });
+  }
+
+  static async blockUser(userId: string, adminId: string, reason: string) {
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new APIError(404, "NOT_FOUND", "User not found");
+
+    return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const updated = await tx.user.update({
+        where: { id: userId },
+        data: {
+          isBlocked: true,
+          blockedAt: new Date(),
+          blockedReason: reason,
+          status: user.status === "CLOSED" ? user.status : "SUSPENDED",
+        },
+      });
+
+      await tx.session.updateMany({
+        where: { userId, isRevoked: false },
+        data: { isRevoked: true, revokedAt: new Date(), expiresAt: new Date() },
+      });
+
+      await AdminService.createAuditLog(tx, {
+        adminId,
+        action: "ACCOUNT_CHANGE",
+        resourceType: "USER",
+        resourceId: userId,
+        changes: { action: "BLOCK_USER", reason },
+      });
+
+      return updated;
+    });
+  }
+
+  static async unblockUser(userId: string, adminId: string, reason?: string) {
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new APIError(404, "NOT_FOUND", "User not found");
+
+    return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const updated = await tx.user.update({
+        where: { id: userId },
+        data: {
+          isBlocked: false,
+          blockedAt: null,
+          blockedReason: null,
+          status:
+            user.status === "SUSPENDED" && user.accountStatus === "ACTIVE"
+              ? "ACTIVE"
+              : user.status,
+        },
+      });
+
+      await AdminService.createAuditLog(tx, {
+        adminId,
+        action: "ACCOUNT_CHANGE",
+        resourceType: "USER",
+        resourceId: userId,
+        changes: { action: "UNBLOCK_USER", reason },
+      });
+
+      return updated;
     });
   }
 

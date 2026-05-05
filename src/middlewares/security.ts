@@ -1,7 +1,6 @@
 // src/middlewares/security.ts
 import { Request, Response, NextFunction } from "express";
 import helmet from "helmet";
-import cors from "cors";
 import rateLimit from "express-rate-limit";
 import { logger } from "@utils/logger";
 import crypto from "crypto";
@@ -9,81 +8,64 @@ import crypto from "crypto";
 /**
  * CORS middleware configuration
  */
-const DEFAULT_ORIGINS = [
-  "https://argentumvault.vercel.app",
-  "https://firstmax.vercel.app",
-  "https://firstmaxenterprise.vercel.app",
-  "https://*.vercel.app",
-  "http://localhost:5173",
-  "http://localhost:3000",
+// const DEFAULT_ORIGINS = [
+//   "https://argentumvault.vercel.app",
+//   "https://firstmax.vercel.app",
+//   "https://firstmaxenterprise.vercel.app",
+//   "https://*.vercel.app",
+//   "http://localhost:5173",
+//   "http://localhost:3000",
+// ];
+const DEFAULT_ALLOWED_METHODS = ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"];
+const DEFAULT_ALLOWED_HEADERS = [
+  "Content-Type",
+  "Authorization",
+  "X-Request-ID",
+  "Accept",
+  "Origin",
+  "X-Requested-With",
 ];
 
-const normalizeOrigin = (origin: string): string =>
-  origin.trim().replace(/\/$/, "");
+export const corsMiddleware = (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  const requestOrigin = req.headers.origin;
 
-const splitOrigins = (value?: string): string[] => {
-  if (!value) return [];
-
-  return value
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-};
-
-const originMatchesPattern = (origin: string, pattern: string): boolean => {
-  if (!pattern.includes("*")) {
-    return origin === pattern;
+  // if (requestOrigin && DEFAULT_ORIGINS.includes(requestOrigin)) {
+  if (requestOrigin) {
+    res.setHeader("Access-Control-Allow-Origin", requestOrigin);
+    res.append("Vary", "Origin");
+  } else {
+    // Non-browser clients may omit Origin; keep permissive behavior.
+    res.setHeader("Access-Control-Allow-Origin", "*");
   }
 
-  const escaped = pattern
-    .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*/g, ".*");
-
-  return new RegExp(`^${escaped}$`, "i").test(origin);
-};
-
-const getAllowedOrigins = (): string[] => {
-  const envOrigins = [
-    ...splitOrigins(process.env.CORS_ORIGIN),
-    ...splitOrigins(process.env.FRONTEND_URL),
-  ];
-
-  return Array.from(
-    new Set([...DEFAULT_ORIGINS, ...envOrigins].map(normalizeOrigin)),
+  res.setHeader("Access-Control-Allow-Credentials", "true");
+  res.setHeader(
+    "Access-Control-Allow-Methods",
+    DEFAULT_ALLOWED_METHODS.join(", "),
   );
-};
 
-const isOriginAllowed = (origin: string): boolean => {
-  const normalizedOrigin = normalizeOrigin(origin);
-  const allowedOrigins = getAllowedOrigins();
-
-  return allowedOrigins.some((allowedOrigin) =>
-    originMatchesPattern(normalizedOrigin, allowedOrigin),
-  );
-};
-
-export const corsMiddleware = cors({
-  origin: (origin, callback) => {
-    if (!origin) return callback(null, true);
-
-    if (isOriginAllowed(origin)) {
-      return callback(null, true);
-    }
-
-    logger.warn(
-      { origin, allowedOrigins: getAllowedOrigins() },
-      "CORS: rejected request from disallowed origin",
+  const requestedHeaders = req.headers["access-control-request-headers"];
+  if (typeof requestedHeaders === "string" && requestedHeaders.trim().length > 0) {
+    res.setHeader("Access-Control-Allow-Headers", requestedHeaders);
+  } else {
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      DEFAULT_ALLOWED_HEADERS.join(", "),
     );
-    return callback(null, false);
-  },
-  credentials: true,
-  methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "X-Request-ID"],
-  exposedHeaders: ["X-Request-ID"],
-  preflightContinue: false,
-  optionsSuccessStatus: 204,
-  maxAge: 86400, // 24 hours
-});
+  }
+
+  res.setHeader("Access-Control-Expose-Headers", "X-Request-ID");
+
+  if (req.method === "OPTIONS") {
+    return res.status(204).end();
+  }
+
+  return next();
+};
 
 /**
  * Helmet security headers

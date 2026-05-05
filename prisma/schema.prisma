@@ -18,6 +18,9 @@ model User {
   role              UserRole       @default(CUSTOMER)
   status            UserStatus     @default(PENDING_VERIFICATION)
   accountStatus     AccountLifecycleStatus @default(ACTIVE)
+  isBlocked         Boolean        @default(false)
+  blockedAt         DateTime?
+  blockedReason     String?
   mfaEnabled        Boolean        @default(false)
   mfaSecret         String?        @db.VarChar(255)
   mfaBackupCodes    String[]       @default([])
@@ -37,6 +40,8 @@ model User {
   amlFlaggedAt      DateTime?
   amlFlagReason     String?
   riskscore         Int            @default(0)
+  dailyTransactionLimit BigInt     @default(100000000)
+  monthlyTransactionLimit BigInt   @default(500000000)
   createdAt         DateTime       @default(now())
   updatedAt         DateTime       @updatedAt
   accounts          Account[]
@@ -53,6 +58,7 @@ model User {
   @@index([phone])
   @@index([status])
   @@index([accountStatus])
+  @@index([isBlocked])
   @@index([amlStatus])
 }
 

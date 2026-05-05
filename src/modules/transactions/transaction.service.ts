@@ -61,6 +61,22 @@ export class TransactionService {
           );
         }
 
+            const user = await tx.user.findUnique({
+              where: { id: userId },
+            });
+
+            if (!user) {
+              throw new APIError(404, "USER_NOT_FOUND", "User not found");
+            }
+
+            if ((user as any).isBlocked) {
+              throw new APIError(
+                403,
+                "ACCOUNT_BLOCKED",
+                "Your account has been blocked. Contact support.",
+              );
+            }
+
         if (fromAccount.status === "FROZEN") {
           throw new APIError(
             403,
@@ -122,6 +138,57 @@ export class TransactionService {
         } else if (request.type === "WIRE_TRANSFER") {
           fee = (request.amount * BigInt(50)) / BigInt(10000); // default 0.5%
         }
+
+            const outgoingAmount = request.amount + fee;
+            const now = new Date();
+            const dayStart = new Date(now);
+            dayStart.setUTCHours(0, 0, 0, 0);
+            const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+
+            const [dailySpentAggregate, monthlySpentAggregate] = await Promise.all([
+              tx.transaction.aggregate({
+                where: {
+                  status: { in: ["PROCESSING", "COMPLETED", "APPROVED_FOR_PROCESSING"] },
+                  fromAccount: { is: { userId } },
+                  createdAt: { gte: dayStart },
+                },
+                _sum: { amount: true, fee: true },
+              }),
+              tx.transaction.aggregate({
+                where: {
+                  status: { in: ["PROCESSING", "COMPLETED", "APPROVED_FOR_PROCESSING"] },
+                  fromAccount: { is: { userId } },
+                  createdAt: { gte: monthStart },
+                },
+                _sum: { amount: true, fee: true },
+              }),
+            ]);
+
+            const dailySpent =
+              (dailySpentAggregate._sum.amount ?? 0n) +
+              (dailySpentAggregate._sum.fee ?? 0n);
+            const monthlySpent =
+              (monthlySpentAggregate._sum.amount ?? 0n) +
+              (monthlySpentAggregate._sum.fee ?? 0n);
+
+            const dailyLimit = BigInt((user as any).dailyTransactionLimit ?? 100000000);
+            const monthlyLimit = BigInt((user as any).monthlyTransactionLimit ?? 500000000);
+
+            if (dailySpent + outgoingAmount > dailyLimit) {
+              throw new APIError(
+                400,
+                "DAILY_LIMIT_EXCEEDED",
+                "Daily transaction limit exceeded",
+              );
+            }
+
+            if (monthlySpent + outgoingAmount > monthlyLimit) {
+              throw new APIError(
+                400,
+                "MONTHLY_LIMIT_EXCEEDED",
+                "Monthly transaction limit exceeded",
+              );
+            }
 
         // Create transaction record
         const transaction = await tx.transaction.create({

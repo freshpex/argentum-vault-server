@@ -316,6 +316,220 @@ router.post(
   }),
 );
 
+// ============================================================================
+// REQUIRED ADMIN ACTIONS (compatibility paths)
+// ============================================================================
+
+router.patch(
+  "/user/:id/kyc",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({
+      status: z.enum(["verified", "pending", "rejected"]),
+      reason: z.string().max(500).optional(),
+    });
+
+    const { status, reason } = schema.parse(req.body || {});
+    const data = await AdminService.setUserKYCStatus(
+      req.params.id as string,
+      status,
+      req.user!.id,
+      reason,
+    );
+
+    res.json({ success: true, data });
+  }),
+);
+
+router.post(
+  "/user/:id/credit",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({
+      accountId: z.string().min(1),
+      amount: z.coerce.number().positive(),
+      note: z.string().max(500).optional(),
+      reference: z.string().max(100).optional(),
+    });
+
+    const payload = schema.parse(req.body || {});
+    const data = await AdminService.creditUserAccount(
+      req.params.id as string,
+      req.user!.id,
+      payload,
+    );
+
+    res.status(201).json({ success: true, data });
+  }),
+);
+
+router.post(
+  "/user/:id/debit",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({
+      accountId: z.string().min(1),
+      amount: z.coerce.number().positive(),
+      note: z.string().max(500).optional(),
+      reference: z.string().max(100).optional(),
+      allowNegative: z.boolean().optional(),
+    });
+
+    const payload = schema.parse(req.body || {});
+    const data = await AdminService.debitUserAccount(
+      req.params.id as string,
+      req.user!.id,
+      payload,
+    );
+
+    res.status(201).json({ success: true, data });
+  }),
+);
+
+router.post(
+  "/user/:id/reset-password",
+  asyncHandler(async (req: Request, res: Response) => {
+    const data = await AdminService.resetUserPassword(
+      req.params.id as string,
+      req.user!.id,
+    );
+
+    res.json({ success: true, data });
+  }),
+);
+
+router.patch(
+  "/user/:id/password",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({ newPassword: z.string().min(12) });
+    const { newPassword } = schema.parse(req.body || {});
+
+    const data = await AdminService.overrideUserPassword(
+      req.params.id as string,
+      newPassword,
+      req.user!.id,
+    );
+
+    res.json({ success: true, data });
+  }),
+);
+
+router.post(
+  "/user/:id/activate-dormant",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({ reason: z.string().max(500).optional() });
+    const { reason } = schema.parse(req.body || {});
+
+    const data = await AdminService.activateDormantAccount(
+      req.params.id as string,
+      req.user!.id,
+      reason,
+    );
+
+    res.json({ success: true, data });
+  }),
+);
+
+router.post(
+  "/user/:id/clear-account",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({
+      accountId: z.string().min(1),
+      reason: z.string().min(3).max(500),
+    });
+
+    const payload = schema.parse(req.body || {});
+    const data = await AdminService.clearUserAccount(
+      req.params.id as string,
+      req.user!.id,
+      payload,
+    );
+
+    res.json({ success: true, data });
+  }),
+);
+
+router.patch(
+  "/user/:id/usage-limit",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({
+      dailyLimit: z.coerce.number().positive(),
+      monthlyLimit: z.coerce.number().positive(),
+      reason: z.string().max(500).optional(),
+    });
+
+    const payload = schema.parse(req.body || {});
+    const data = await AdminService.setAccountUsageLimit(
+      req.params.id as string,
+      req.user!.id,
+      payload,
+    );
+
+    res.json({ success: true, data });
+  }),
+);
+
+router.post(
+  "/user/:id/banking-auth-code",
+  asyncHandler(async (req: Request, res: Response) => {
+    const data = await AdminService.generateBankingAuthCode(
+      req.params.id as string,
+      req.user!.id,
+    );
+
+    res.status(201).json({ success: true, data });
+  }),
+);
+
+router.post(
+  "/user/:id/send-email",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({
+      subject: z.string().min(2).max(150),
+      message: z.string().min(5).max(2000),
+    });
+
+    const { subject, message } = schema.parse(req.body || {});
+    const data = await AdminService.sendUserEmail(
+      req.params.id as string,
+      subject,
+      message,
+      req.user!.id,
+    );
+
+    res.json({ success: true, data });
+  }),
+);
+
+router.patch(
+  "/user/:id/block",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({ reason: z.string().min(3).max(500) });
+    const { reason } = schema.parse(req.body || {});
+
+    const data = await AdminService.blockUser(
+      req.params.id as string,
+      req.user!.id,
+      reason,
+    );
+
+    res.json({ success: true, data });
+  }),
+);
+
+router.patch(
+  "/user/:id/unblock",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({ reason: z.string().max(500).optional() });
+    const { reason } = schema.parse(req.body || {});
+
+    const data = await AdminService.unblockUser(
+      req.params.id as string,
+      req.user!.id,
+      reason,
+    );
+
+    res.json({ success: true, data });
+  }),
+);
+
 router.get(
   "/users/:id/login-activity",
   asyncHandler(async (req: Request, res: Response) => {

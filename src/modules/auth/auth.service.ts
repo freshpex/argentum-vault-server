@@ -133,6 +133,10 @@ export class AuthService {
         throw new Error(`Account is ${user.accountStatus}`);
       }
 
+      if ((user as any).isBlocked) {
+        throw new Error("Account is blocked");
+      }
+
       // Verify password
       const isValidPassword = await PasswordService.verify(
         validated.password,
