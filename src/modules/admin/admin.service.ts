@@ -55,6 +55,23 @@ export class AdminService {
     return value;
   }
 
+  private static sanitizeUser(user: Record<string, any>) {
+    return {
+      ...user,
+      dailyTransactionLimit: AdminService.toSafeNumber(
+        (user as any).dailyTransactionLimit,
+      ),
+      monthlyTransactionLimit: AdminService.toSafeNumber(
+        (user as any).monthlyTransactionLimit,
+      ),
+      passwordHash: undefined,
+      mfaSecret: undefined,
+      mfaBackupCodes: undefined,
+      transactionPinHash: undefined,
+      bankingAuthCodeHash: undefined,
+    };
+  }
+
   private static addMinutes(base: Date, minutes: number): Date {
     return new Date(base.getTime() + minutes * 60 * 1000);
   }
@@ -697,14 +714,12 @@ export class AdminService {
       0,
     );
 
+    const hasTransactionPin = Boolean(user.transactionPinHash);
+    const sanitizedUser = AdminService.sanitizeUser(user);
+
     return {
-      ...user,
-      passwordHash: undefined,
-      mfaSecret: undefined,
-      mfaBackupCodes: undefined,
-      transactionPinHash: undefined,
-      bankingAuthCodeHash: undefined,
-      hasTransactionPin: Boolean(user.transactionPinHash),
+      ...sanitizedUser,
+      hasTransactionPin,
       accounts: user.accounts.map((a) => ({
         ...a,
         balance: AdminService.toSafeNumber(a.balance),
@@ -750,7 +765,7 @@ export class AdminService {
     });
 
     logger.info({ userId, oldRole: user.role, newRole: role, adminId }, "User role updated");
-    return updated;
+    return AdminService.sanitizeUser(updated);
   }
 
   private static generateTransactionId() {
@@ -816,7 +831,7 @@ export class AdminService {
       { userId, oldStatus: user.accountStatus, newStatus: status, adminId },
       "Account lifecycle status updated",
     );
-    return updated;
+    return AdminService.sanitizeUser(updated);
   }
 
   static async updateUserDetails(
@@ -921,7 +936,7 @@ export class AdminService {
         },
       });
 
-      return updatedUser;
+      return AdminService.sanitizeUser(updatedUser);
     });
   }
 
@@ -951,7 +966,7 @@ export class AdminService {
     });
 
     logger.info({ userId, adminId }, "User avatar updated");
-    return updated;
+    return AdminService.sanitizeUser(updated);
   }
 
   static async resetUserPassword(userId: string, adminId: string) {
@@ -2182,7 +2197,7 @@ export class AdminService {
         },
       });
 
-      return updated;
+      return AdminService.sanitizeUser(updated);
     });
   }
 
@@ -2209,7 +2224,7 @@ export class AdminService {
         },
       });
 
-      return updated;
+      return AdminService.sanitizeUser(updated);
     });
   }
 
@@ -2303,6 +2318,9 @@ export class AdminService {
     const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new APIError(404, "NOT_FOUND", "User not found");
 
+    const currentDailyLimit = (user as any).dailyTransactionLimit ?? 0n;
+    const currentMonthlyLimit = (user as any).monthlyTransactionLimit ?? 0n;
+
     if (payload.dailyLimit > payload.monthlyLimit) {
       throw new APIError(
         400,
@@ -2327,18 +2345,18 @@ export class AdminService {
         resourceId: userId,
         changes: {
           action: "SET_USAGE_LIMITS",
-          oldDailyLimit: user.dailyTransactionLimit.toString(),
-          oldMonthlyLimit: user.monthlyTransactionLimit.toString(),
-          newDailyLimit: updated.dailyTransactionLimit.toString(),
-          newMonthlyLimit: updated.monthlyTransactionLimit.toString(),
+          oldDailyLimit: currentDailyLimit.toString(),
+          oldMonthlyLimit: currentMonthlyLimit.toString(),
+          newDailyLimit: (updated as any).dailyTransactionLimit.toString(),
+          newMonthlyLimit: (updated as any).monthlyTransactionLimit.toString(),
           reason: payload.reason,
         },
       });
 
       return {
         userId,
-        dailyLimit: Number(updated.dailyTransactionLimit),
-        monthlyLimit: Number(updated.monthlyTransactionLimit),
+        dailyLimit: Number((updated as any).dailyTransactionLimit),
+        monthlyLimit: Number((updated as any).monthlyTransactionLimit),
       };
     });
   }
@@ -2371,7 +2389,7 @@ export class AdminService {
         changes: { action: "BLOCK_USER", reason },
       });
 
-      return updated;
+      return AdminService.sanitizeUser(updated);
     });
   }
 
@@ -2401,7 +2419,7 @@ export class AdminService {
         changes: { action: "UNBLOCK_USER", reason },
       });
 
-      return updated;
+      return AdminService.sanitizeUser(updated);
     });
   }
 

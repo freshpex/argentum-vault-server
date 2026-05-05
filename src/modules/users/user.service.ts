@@ -237,6 +237,21 @@ export class UserService {
         const u = await tx.user.update({
           where: { id: userId },
           data: { status },
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+            role: true,
+            status: true,
+            accountStatus: true,
+            kycStatus: true,
+            isBlocked: true,
+            blockedAt: true,
+            blockedReason: true,
+            lastLoginAt: true,
+            createdAt: true,
+          },
         });
 
         await tx.auditLog.create({
@@ -287,6 +302,21 @@ export class UserService {
         const u = await tx.user.update({
           where: { id: userId },
           data: { kycStatus },
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+            role: true,
+            status: true,
+            accountStatus: true,
+            kycStatus: true,
+            isBlocked: true,
+            blockedAt: true,
+            blockedReason: true,
+            lastLoginAt: true,
+            createdAt: true,
+          },
         });
 
         await tx.auditLog.create({
