@@ -1,7 +1,11 @@
 // src/modules/admin/admin.routes.ts
 import { Router, Request, Response } from "express";
 import { z } from "zod";
-import { TransactionType, AccountLifecycleStatus } from "@prisma/client";
+import {
+  TransactionType,
+  AccountLifecycleStatus,
+  AccountType,
+} from "@prisma/client";
 import { AdminService } from "./admin.service";
 import { AccountService } from "@modules/accounts/account.service";
 import { AuthMiddleware } from "@middlewares/auth";
@@ -20,9 +24,45 @@ router.use(AuthMiddleware.requireRole("ADMIN"));
 
 router.get(
   "/analytics",
-  asyncHandler(async (_req: Request, res: Response) => {
-    const analytics = await AdminService.getDashboardAnalytics();
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({
+      days: z.coerce.number().int().min(7).max(365).optional(),
+      recentLimit: z.coerce.number().int().min(1).max(50).optional(),
+    });
+
+    const { days, recentLimit } = schema.parse(req.query || {});
+    const analytics = await AdminService.getDashboardAnalytics({
+      days,
+      recentLimit,
+    });
     res.json({ success: true, data: analytics });
+  }),
+);
+
+router.post(
+  "/generate-transactions",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({
+      userId: z.string().min(1),
+      duration: z.enum(["1m", "6m", "1y", "2y"]),
+      accountId: z.string().min(1).optional(),
+      force: z.boolean().optional(),
+    });
+
+    const payload = schema.parse(req.body || {});
+    const result = await AdminService.generateHistoricalTransactions(
+      payload,
+      req.user!.id,
+    );
+
+    res.status(201).json({
+      success: true,
+      data: result,
+      message:
+        result.generatedCount > 0
+          ? "Historical transactions generated successfully"
+          : "No transactions were generated for the selected period",
+    });
   }),
 );
 
@@ -50,6 +90,51 @@ router.get(
   asyncHandler(async (req: Request, res: Response) => {
     const user = await AdminService.getUserDetail(req.params.id as string);
     res.json({ success: true, data: user });
+  }),
+);
+
+router.post(
+  "/users/:id/accounts",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({
+      type: z.nativeEnum(AccountType),
+      currency: z.string().trim().length(3).optional(),
+      initialDeposit: z.coerce.number().min(0).optional(),
+    });
+
+    const payload = schema.parse(req.body || {});
+    const account = await AdminService.createUserAccount(
+      req.params.id as string,
+      req.user!.id,
+      payload,
+    );
+
+    res.status(201).json({
+      success: true,
+      data: account,
+      message: "Account created successfully",
+    });
+  }),
+);
+
+router.get(
+  "/users/:id/statement.csv",
+  asyncHandler(async (req: Request, res: Response) => {
+    const schema = z.object({ accountId: z.string().min(1) });
+    const { accountId } = schema.parse(req.query || {});
+
+    const csv = await AdminService.getUserStatementCsv(
+      req.params.id as string,
+      accountId,
+      req.user!.id,
+    );
+
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename=admin-statement-${accountId}.csv`,
+    );
+    return res.status(200).send(csv);
   }),
 );
 
@@ -327,10 +412,18 @@ router.get(
     const status = req.query.status as string | undefined;
     const type = req.query.type as string | undefined;
     const search = req.query.search as string | undefined;
+    const userId = req.query.userId as string | undefined;
     const dateFrom = req.query.dateFrom ? new Date(req.query.dateFrom as string) : undefined;
     const dateTo = req.query.dateTo ? new Date(req.query.dateTo as string) : undefined;
 
-    const result = await AdminService.listAllTransactions(page, limit, { status, type, search, dateFrom, dateTo });
+    const result = await AdminService.listAllTransactions(page, limit, {
+      status,
+      type,
+      search,
+      userId,
+      dateFrom,
+      dateTo,
+    });
     res.json({ success: true, ...result });
   }),
 );

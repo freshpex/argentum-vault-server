@@ -2,6 +2,7 @@
 import prisma from "@config/database";
 import {
   Prisma,
+  AccountType,
   UserStatus,
   KYCStatus,
   TransactionStatus,
@@ -16,104 +17,534 @@ import { LedgerService } from "@modules/ledger/ledger.service";
 import { EmailService } from "@services/email.service";
 import crypto from "crypto";
 
+type AnalyticsOptions = {
+  days?: number;
+  recentLimit?: number;
+};
+
+type HistoryDuration = "1m" | "6m" | "1y" | "2y";
+
+type GenerateHistoricalTransactionsInput = {
+  userId: string;
+  duration: HistoryDuration;
+  accountId?: string;
+  force?: boolean;
+};
+
+type HistoricalTransactionEvent = {
+  at: Date;
+  amountCents: number;
+  type: TransactionType;
+  direction: "DEBIT" | "CREDIT";
+  description: string;
+  reference: string;
+};
+
 export class AdminService {
+  private static readonly DEFAULT_ACCOUNT_RATES: Record<AccountType, number> = {
+    CHECKING: 0.01,
+    SAVINGS: 4.5,
+    BUSINESS: 0.5,
+    INVESTMENT: 3.5,
+    LOAN: 0,
+  };
+
+  private static toSafeNumber(value: bigint | number | null | undefined): number {
+    if (value == null) return 0;
+    if (typeof value === "bigint") return Number(value);
+    return value;
+  }
+
+  private static addMinutes(base: Date, minutes: number): Date {
+    return new Date(base.getTime() + minutes * 60 * 1000);
+  }
+
+  private static addDays(base: Date, days: number): Date {
+    return new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
+  }
+
+  private static deriveStartDate(duration: HistoryDuration, endDate: Date): Date {
+    const start = new Date(endDate);
+    if (duration === "1m") {
+      start.setMonth(start.getMonth() - 1);
+    } else if (duration === "6m") {
+      start.setMonth(start.getMonth() - 6);
+    } else if (duration === "1y") {
+      start.setFullYear(start.getFullYear() - 1);
+    } else {
+      start.setFullYear(start.getFullYear() - 2);
+    }
+    return start;
+  }
+
+  private static normalizeDurationMonths(duration: HistoryDuration): number {
+    if (duration === "1m") return 1;
+    if (duration === "6m") return 6;
+    if (duration === "1y") return 12;
+    return 24;
+  }
+
+  private static getStableSeed(value: string): number {
+    let hash = 2166136261;
+    for (let i = 0; i < value.length; i += 1) {
+      hash ^= value.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+  }
+
+  private static createSeededRng(seed: string) {
+    let state = AdminService.getStableSeed(seed) || 1;
+
+    return () => {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      return (state >>> 0) / 4294967296;
+    };
+  }
+
+  private static randomAmountCents(
+    rng: () => number,
+    minCents: number,
+    maxCents: number,
+  ): number {
+    return Math.max(
+      minCents,
+      Math.round(minCents + (maxCents - minCents) * rng()),
+    );
+  }
+
+  private static choose<T>(
+    rng: () => number,
+    entries: ReadonlyArray<{ weight: number; value: T }>,
+  ): T {
+    const totalWeight = entries.reduce((sum, item) => sum + item.weight, 0);
+    const target = rng() * totalWeight;
+    let cursor = 0;
+
+    for (const item of entries) {
+      cursor += item.weight;
+      if (target <= cursor) return item.value;
+    }
+
+    return entries[entries.length - 1]!.value;
+  }
+
+  private static formatCsvMoney(cents: bigint): string {
+    return (Number(cents) / 100).toFixed(2);
+  }
+
+  private static async generateUniqueAccountNumber(
+    tx: Prisma.TransactionClient,
+  ): Promise<string> {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const accountNumber = `789200${crypto.randomInt(1000, 9999)}`;
+      const existing = await tx.account.findUnique({
+        where: { accountNumber },
+        select: { id: true },
+      });
+      if (!existing) return accountNumber;
+    }
+
+    throw new APIError(
+      500,
+      "ACCOUNT_NUMBER_GENERATION_FAILED",
+      "Unable to allocate a unique account number",
+    );
+  }
+
+  private static createHistoryTransactionId(): string {
+    return `HIST-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+  }
+
+  private static buildHistoryEvents(params: {
+    startDate: Date;
+    endDate: Date;
+    duration: HistoryDuration;
+    userId: string;
+    accountId: string;
+  }): HistoricalTransactionEvent[] {
+    const { startDate, endDate, duration, userId, accountId } = params;
+    const rng = AdminService.createSeededRng(
+      `${userId}:${accountId}:${duration}:${startDate.toISOString()}`,
+    );
+
+    const employers = [
+      "Northstar Logistics",
+      "Helios Manufacturing",
+      "Beacon Retail Group",
+      "Stonebridge Medical",
+      "Summit Data Systems",
+    ];
+    const rentVendors = [
+      "Lakeside Property Management",
+      "Maple Court Rentals",
+      "Harborline Apartments",
+    ];
+    const utilityVendors = [
+      "Metro Electric",
+      "City Water Utility",
+      "FiberNet Broadband",
+      "National Mobile",
+    ];
+    const merchantNames = [
+      "Fresh Market",
+      "Corner Grocery",
+      "Urban Fuel",
+      "Riverfront Deli",
+      "Oak Pharmacy",
+      "Transit Authority",
+      "Blue Peak Cafe",
+      "Home Essentials",
+      "Office Supply Hub",
+      "Daily Produce Co",
+    ];
+
+    const months = AdminService.normalizeDurationMonths(duration);
+    const baseIncomeCents = Math.round(
+      260000 + months * 1200 + rng() * 260000,
+    );
+
+    const events: HistoricalTransactionEvent[] = [];
+    const scheduledDays = new Set<string>();
+
+    for (
+      let cursor = new Date(startDate);
+      cursor <= endDate;
+      cursor = AdminService.addDays(cursor, 1)
+    ) {
+      const day = new Date(cursor);
+      const weekday = day.getUTCDay();
+      const dayOfMonth = day.getUTCDate();
+
+      const isoDay = day.toISOString().slice(0, 10);
+      const addEvent = (
+        payload: Omit<HistoricalTransactionEvent, "at" | "reference"> & {
+          hour: number;
+          minuteOffset?: number;
+          referenceTag: string;
+        },
+      ) => {
+        const minuteOffset = payload.minuteOffset ?? Math.floor(rng() * 45);
+        const at = new Date(
+          Date.UTC(
+            day.getUTCFullYear(),
+            day.getUTCMonth(),
+            day.getUTCDate(),
+            payload.hour,
+            minuteOffset,
+            Math.floor(rng() * 59),
+            Math.floor(rng() * 900),
+          ),
+        );
+
+        if (at < startDate || at > endDate) return;
+
+        events.push({
+          at,
+          amountCents: payload.amountCents,
+          type: payload.type,
+          direction: payload.direction,
+          description: payload.description,
+          reference: payload.referenceTag,
+        });
+      };
+
+      if ((dayOfMonth === 1 || dayOfMonth === 15) && !scheduledDays.has(`${isoDay}:income`)) {
+        scheduledDays.add(`${isoDay}:income`);
+        addEvent({
+          amountCents: AdminService.randomAmountCents(
+            rng,
+            Math.round(baseIncomeCents * 0.82),
+            Math.round(baseIncomeCents * 1.08),
+          ),
+          type: "DEPOSIT",
+          direction: "CREDIT",
+          description: `Payroll Deposit - ${employers[Math.floor(rng() * employers.length)]}`,
+          hour: 9,
+          referenceTag: "income",
+        });
+      }
+
+      if (dayOfMonth >= 1 && dayOfMonth <= 4 && !scheduledDays.has(`${isoDay}:rent`)) {
+        scheduledDays.add(`${isoDay}:rent`);
+        addEvent({
+          amountCents: AdminService.randomAmountCents(rng, 95000, 280000),
+          type: "BILL_PAYMENT",
+          direction: "DEBIT",
+          description: `Rent Payment - ${rentVendors[Math.floor(rng() * rentVendors.length)]}`,
+          hour: 11,
+          referenceTag: "rent",
+        });
+      }
+
+      if (dayOfMonth >= 9 && dayOfMonth <= 23 && rng() < 0.13) {
+        addEvent({
+          amountCents: AdminService.randomAmountCents(rng, 4200, 29000),
+          type: "BILL_PAYMENT",
+          direction: "DEBIT",
+          description: `Utility Bill - ${utilityVendors[Math.floor(rng() * utilityVendors.length)]}`,
+          hour: 12,
+          referenceTag: "utilities",
+        });
+      }
+
+      const dailyActivityChance = weekday === 0 || weekday === 6 ? 0.24 : 0.46;
+      if (rng() < dailyActivityChance) {
+        const activityCount = rng() < 0.15 ? 2 : 1;
+        for (let i = 0; i < activityCount; i += 1) {
+          const template = AdminService.choose(rng, [
+            { weight: 30, value: "groceries" as const },
+            { weight: 18, value: "dining" as const },
+            { weight: 14, value: "fuel" as const },
+            { weight: 10, value: "subscription" as const },
+            { weight: 12, value: "transfer_out" as const },
+            { weight: 9, value: "transfer_in" as const },
+            { weight: 7, value: "cash_withdrawal" as const },
+          ]);
+
+          if (template === "transfer_in") {
+            addEvent({
+              amountCents: AdminService.randomAmountCents(rng, 8000, 85000),
+              type: "CREDIT",
+              direction: "CREDIT",
+              description: "Incoming Transfer - Verified Counterparty",
+              hour: 14,
+              minuteOffset: Math.floor(rng() * 50),
+              referenceTag: "transfer_in",
+            });
+            continue;
+          }
+
+          if (template === "transfer_out") {
+            addEvent({
+              amountCents: AdminService.randomAmountCents(rng, 7000, 78000),
+              type: "TRANSFER",
+              direction: "DEBIT",
+              description: "Transfer to External Account",
+              hour: 13,
+              minuteOffset: Math.floor(rng() * 50),
+              referenceTag: "transfer_out",
+            });
+            continue;
+          }
+
+          if (template === "cash_withdrawal") {
+            addEvent({
+              amountCents: AdminService.randomAmountCents(rng, 2000, 22000),
+              type: "WITHDRAWAL",
+              direction: "DEBIT",
+              description: "ATM Cash Withdrawal",
+              hour: 17,
+              minuteOffset: Math.floor(rng() * 55),
+              referenceTag: "withdrawal",
+            });
+            continue;
+          }
+
+          if (template === "subscription") {
+            addEvent({
+              amountCents: AdminService.randomAmountCents(rng, 899, 2999),
+              type: "BILL_PAYMENT",
+              direction: "DEBIT",
+              description: "Subscription Renewal",
+              hour: 7,
+              minuteOffset: Math.floor(rng() * 50),
+              referenceTag: "subscription",
+            });
+            continue;
+          }
+
+          const merchant = merchantNames[Math.floor(rng() * merchantNames.length)];
+          const descriptor =
+            template === "fuel"
+              ? `Fuel Purchase - ${merchant}`
+              : template === "dining"
+                ? `Card Purchase - ${merchant}`
+                : `Grocery Purchase - ${merchant}`;
+
+          addEvent({
+            amountCents:
+              template === "fuel"
+                ? AdminService.randomAmountCents(rng, 2800, 14000)
+                : template === "dining"
+                  ? AdminService.randomAmountCents(rng, 1800, 16500)
+                  : AdminService.randomAmountCents(rng, 4200, 26000),
+            type: "DEBIT",
+            direction: "DEBIT",
+            description: descriptor,
+            hour: 18,
+            minuteOffset: Math.floor(rng() * 55),
+            referenceTag: template,
+          });
+        }
+      }
+    }
+
+    events.sort((a, b) => a.at.getTime() - b.at.getTime());
+
+    let previous = startDate.getTime() - 1;
+    for (const event of events) {
+      if (event.at.getTime() <= previous) {
+        event.at = new Date(previous + 1000);
+      }
+      previous = event.at.getTime();
+    }
+
+    return events;
+  }
+
   //  Dashboard Analytics 
 
-  static async getDashboardAnalytics() {
+  static async getDashboardAnalytics(options: AnalyticsOptions = {}) {
+    const days = options.days ?? 30;
+    const recentLimit = options.recentLimit ?? 10;
     const now = new Date();
-    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const rangeStart = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
 
-    const [
-      totalUsers,
-      activeUsers,
-      pendingUsers,
-      totalAccounts,
-      totalTransactions,
-      pendingTransactions,
-      completedTransactionsLast30d,
-      kycPending,
-      kycApproved,
-      fraudAlerts,
-      recentTransactions,
-      recentUsers,
-      transactionVolume,
-      userGrowth,
-    ] = await Promise.all([
-      prisma.user.count(),
-      prisma.user.count({ where: { status: "ACTIVE" } }),
-      prisma.user.count({ where: { status: "PENDING_VERIFICATION" } }),
-      prisma.account.count(),
-      prisma.transaction.count(),
-      prisma.transaction.count({ where: { status: "PENDING" } }),
-      prisma.transaction.findMany({
-        where: { status: "COMPLETED", createdAt: { gte: thirtyDaysAgo } },
-        select: { amount: true, fee: true },
-      }),
-      prisma.user.count({ where: { kycStatus: { in: ["PENDING_DOCUMENTS", "UNDER_REVIEW"] } } }),
-      prisma.user.count({ where: { kycStatus: "APPROVED" } }),
-      prisma.fraudDetectionLog.count({
-        where: { createdAt: { gte: sevenDaysAgo }, riskLevel: { in: ["HIGH", "CRITICAL"] } },
-      }),
-      prisma.transaction.findMany({
-        take: 10,
-        orderBy: { createdAt: "desc" },
-        include: {
-          fromAccount: { select: { accountNumber: true, user: { select: { firstName: true, lastName: true } } } },
-          toAccount: { select: { accountNumber: true } },
-        },
-      }),
-      prisma.user.findMany({
-        take: 10,
-        orderBy: { createdAt: "desc" },
-        select: { id: true, email: true, firstName: true, lastName: true, role: true, status: true, kycStatus: true, createdAt: true },
-      }),
-      // Transaction volume per day (last 30 days)
-      prisma.transaction.groupBy({
-        by: ["status"],
-        where: { createdAt: { gte: thirtyDaysAgo } },
-        _count: true,
-        _sum: { amount: true },
-      }),
-      // User growth
-      prisma.user.groupBy({
-        by: ["status"],
-        _count: true,
-      }),
-    ]);
-
-    const totalVolume30d = completedTransactionsLast30d.reduce(
-      (sum, tx) => sum + Number(tx.amount),
-      0,
-    );
-    const totalFees30d = completedTransactionsLast30d.reduce(
-      (sum, tx) => sum + Number(tx.fee),
-      0,
-    );
-
-    return {
-      overview: {
+    try {
+      const [
         totalUsers,
         activeUsers,
         pendingUsers,
         totalAccounts,
         totalTransactions,
         pendingTransactions,
+        completedAggregate,
         kycPending,
         kycApproved,
         fraudAlerts,
-        totalVolume30d,
-        totalFees30d,
-      },
-      recentTransactions: recentTransactions.map((tx) => ({
-        ...tx,
-        amount: Number(tx.amount),
-        fee: Number(tx.fee),
-      })),
-      recentUsers,
-      transactionVolume,
-      userGrowth,
-    };
+        recentTransactions,
+        recentUsers,
+        transactionVolume,
+        userGrowth,
+      ] = await Promise.all([
+        prisma.user.count(),
+        prisma.user.count({ where: { status: "ACTIVE" } }),
+        prisma.user.count({ where: { status: "PENDING_VERIFICATION" } }),
+        prisma.account.count(),
+        prisma.transaction.count(),
+        prisma.transaction.count({ where: { status: "PENDING" } }),
+        prisma.transaction.aggregate({
+          where: { status: "COMPLETED", createdAt: { gte: rangeStart } },
+          _sum: { amount: true, fee: true },
+          _count: { _all: true },
+        }),
+        prisma.user.count({
+          where: { kycStatus: { in: ["PENDING_DOCUMENTS", "UNDER_REVIEW"] } },
+        }),
+        prisma.user.count({ where: { kycStatus: "APPROVED" } }),
+        prisma.fraudDetectionLog.count({
+          where: {
+            createdAt: { gte: sevenDaysAgo },
+            riskLevel: { in: ["HIGH", "CRITICAL"] },
+          },
+        }),
+        prisma.transaction.findMany({
+          take: recentLimit,
+          orderBy: { createdAt: "desc" },
+          include: {
+            fromAccount: {
+              select: {
+                accountNumber: true,
+                user: { select: { firstName: true, lastName: true } },
+              },
+            },
+            toAccount: { select: { accountNumber: true } },
+          },
+        }),
+        prisma.user.findMany({
+          take: recentLimit,
+          orderBy: { createdAt: "desc" },
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+            role: true,
+            status: true,
+            kycStatus: true,
+            createdAt: true,
+          },
+        }),
+        prisma.transaction.groupBy({
+          by: ["status"],
+          where: { createdAt: { gte: rangeStart } },
+          _count: { _all: true },
+          _sum: { amount: true, fee: true },
+        }),
+        prisma.user.groupBy({
+          by: ["status"],
+          _count: { _all: true },
+        }),
+      ]);
+
+      const totalVolume = AdminService.toSafeNumber(completedAggregate._sum.amount);
+      const totalFees = AdminService.toSafeNumber(completedAggregate._sum.fee);
+
+      return {
+        overview: {
+          totalUsers,
+          activeUsers,
+          pendingUsers,
+          totalAccounts,
+          totalTransactions,
+          pendingTransactions,
+          kycPending,
+          kycApproved,
+          fraudAlerts,
+          totalVolume30d: totalVolume,
+          totalFees30d: totalFees,
+          completedTransactionsInRange: completedAggregate._count._all ?? 0,
+          rangeDays: days,
+        },
+        recentTransactions: recentTransactions.map((tx) => ({
+          ...tx,
+          amount: AdminService.toSafeNumber(tx.amount),
+          fee: AdminService.toSafeNumber(tx.fee),
+        })),
+        recentUsers,
+        transactionVolume: transactionVolume.map((row) => ({
+          status: row.status,
+          count:
+            typeof row._count === "number" ? row._count : row._count?._all ?? 0,
+          totalAmount: AdminService.toSafeNumber(row._sum.amount),
+          totalFees: AdminService.toSafeNumber(row._sum.fee),
+        })),
+        userGrowth: userGrowth.map((row) => ({
+          status: row.status,
+          count:
+            typeof row._count === "number" ? row._count : row._count?._all ?? 0,
+        })),
+      };
+    } catch (error) {
+      logger.error(
+        { error, days, recentLimit },
+        "Failed to compute admin analytics dashboard",
+      );
+
+      if (error instanceof APIError) throw error;
+
+      if (
+        error instanceof Prisma.PrismaClientInitializationError ||
+        error instanceof Prisma.PrismaClientRustPanicError ||
+        error instanceof Prisma.PrismaClientUnknownRequestError
+      ) {
+        throw new APIError(
+          503,
+          "DATABASE_UNAVAILABLE",
+          "Analytics service is temporarily unavailable",
+        );
+      }
+
+      throw new APIError(
+        500,
+        "ANALYTICS_FETCH_FAILED",
+        "Unable to load analytics data",
+      );
+    }
   }
 
   //  User Management 
@@ -176,29 +607,69 @@ export class AdminService {
   }
 
   static async getUserDetail(userId: string) {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        accounts: {
-          select: {
-            id: true,
-            accountNumber: true,
-            type: true,
-            status: true,
-            balance: true,
-            availableBalance: true,
-            currency: true,
-            createdAt: true,
+    const [user, recentTransactions] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: userId },
+        include: {
+          accounts: {
+            select: {
+              id: true,
+              accountNumber: true,
+              type: true,
+              status: true,
+              balance: true,
+              availableBalance: true,
+              currency: true,
+              createdAt: true,
+            },
+          },
+          addresses: true,
+          kycDocuments: { orderBy: { createdAt: "desc" } },
+          devices: { orderBy: { lastUsedAt: "desc" }, take: 10 },
+          _count: {
+            select: {
+              loginAttempts: true,
+              sessions: true,
+              accounts: true,
+              notifications: true,
+            },
           },
         },
-        addresses: true,
-        kycDocuments: { orderBy: { createdAt: "desc" } },
-        devices: { orderBy: { lastUsedAt: "desc" }, take: 10 },
-        _count: { select: { loginAttempts: true, sessions: true, accounts: true, notifications: true } },
-      },
-    });
+      }),
+      prisma.transaction.findMany({
+        where: {
+          OR: [
+            { fromAccount: { is: { userId } } },
+            { toAccount: { is: { userId } } },
+          ],
+        },
+        orderBy: { createdAt: "desc" },
+        take: 12,
+        select: {
+          transactionId: true,
+          type: true,
+          status: true,
+          amount: true,
+          fee: true,
+          description: true,
+          createdAt: true,
+          fromAccountId: true,
+          toAccountId: true,
+        },
+      }),
+    ]);
 
     if (!user) throw new APIError(404, "NOT_FOUND", "User not found");
+
+    const totalBalance = user.accounts.reduce(
+      (sum, account) => sum + AdminService.toSafeNumber(account.balance),
+      0,
+    );
+    const totalAvailableBalance = user.accounts.reduce(
+      (sum, account) =>
+        sum + AdminService.toSafeNumber(account.availableBalance),
+      0,
+    );
 
     return {
       ...user,
@@ -210,8 +681,19 @@ export class AdminService {
       hasTransactionPin: Boolean(user.transactionPinHash),
       accounts: user.accounts.map((a) => ({
         ...a,
-        balance: Number(a.balance),
-        availableBalance: Number(a.availableBalance),
+        balance: AdminService.toSafeNumber(a.balance),
+        availableBalance: AdminService.toSafeNumber(a.availableBalance),
+      })),
+      financialSummary: {
+        totalBalance,
+        totalAvailableBalance,
+        accountCount: user.accounts.length,
+        currency: user.accounts[0]?.currency || "USD",
+      },
+      recentActivity: recentTransactions.map((tx) => ({
+        ...tx,
+        amount: AdminService.toSafeNumber(tx.amount),
+        fee: AdminService.toSafeNumber(tx.fee),
       })),
     };
   }
@@ -906,6 +1388,432 @@ export class AdminService {
     logger.info({ userId, adminId }, "User soft-deleted");
   }
 
+  static async createUserAccount(
+    userId: string,
+    adminId: string,
+    payload: {
+      type: AccountType;
+      currency?: string;
+      initialDeposit?: number;
+    },
+  ) {
+    return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const user = await tx.user.findUnique({
+        where: { id: userId },
+        select: { id: true, email: true },
+      });
+
+      if (!user) throw new APIError(404, "NOT_FOUND", "User not found");
+
+      const accountNumber = await AdminService.generateUniqueAccountNumber(tx);
+      const initialDepositCents = Math.round(payload.initialDeposit || 0);
+      const currency = (payload.currency || "USD").toUpperCase();
+
+      const account = await tx.account.create({
+        data: {
+          userId,
+          accountNumber,
+          routingNumber: "021000021",
+          type: payload.type,
+          status: "ACTIVE",
+          currency,
+          balance: BigInt(initialDepositCents),
+          availableBalance: BigInt(initialDepositCents),
+          interestRate: AdminService.DEFAULT_ACCOUNT_RATES[payload.type] ?? 0,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId: adminId,
+          action: "ACCOUNT_CHANGE",
+          resourceType: "ACCOUNT",
+          resourceId: account.id,
+          changes: JSON.stringify({
+            action: "CREATE_ACCOUNT_FOR_USER",
+            targetUserId: userId,
+            type: payload.type,
+            currency,
+            initialDepositCents,
+          }),
+          result: "SUCCESS",
+          ipAddress: "",
+        },
+      });
+
+      logger.info(
+        { adminId, userId, accountId: account.id, type: payload.type, currency },
+        "Admin created user account",
+      );
+
+      return {
+        ...account,
+        balance: AdminService.toSafeNumber(account.balance),
+        availableBalance: AdminService.toSafeNumber(account.availableBalance),
+        monthlyFee: AdminService.toSafeNumber(account.monthlyFee),
+      };
+    });
+  }
+
+  static async getUserStatementCsv(
+    userId: string,
+    accountId: string,
+    adminId: string,
+  ) {
+    const [user, account, transactions] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, email: true },
+      }),
+      prisma.account.findFirst({
+        where: { id: accountId, userId },
+        select: { id: true, accountNumber: true },
+      }),
+      prisma.transaction.findMany({
+        where: {
+          OR: [{ fromAccountId: accountId }, { toAccountId: accountId }],
+        },
+        orderBy: { createdAt: "desc" },
+        take: 2000,
+        select: {
+          transactionId: true,
+          type: true,
+          status: true,
+          description: true,
+          amount: true,
+          fee: true,
+          createdAt: true,
+        },
+      }),
+    ]);
+
+    if (!user) throw new APIError(404, "NOT_FOUND", "User not found");
+    if (!account) throw new APIError(404, "NOT_FOUND", "Account not found");
+
+    const header =
+      "transactionId,type,status,description,amount,fee,createdAt";
+    const lines = transactions.map((tx) =>
+      [
+        tx.transactionId,
+        tx.type,
+        tx.status,
+        `"${(tx.description || "").replace(/"/g, '""')}"`,
+        AdminService.formatCsvMoney(tx.amount),
+        AdminService.formatCsvMoney(tx.fee),
+        tx.createdAt.toISOString(),
+      ].join(","),
+    );
+
+    await prisma.auditLog.create({
+      data: {
+        userId: adminId,
+        action: "DATA_ACCESS",
+        resourceType: "STATEMENT",
+        resourceId: account.id,
+        changes: JSON.stringify({
+          action: "ADMIN_STATEMENT_EXPORT",
+          targetUserId: userId,
+          rows: lines.length,
+        }),
+        result: "SUCCESS",
+        ipAddress: "",
+      },
+    });
+
+    return [header, ...lines].join("\n");
+  }
+
+  static async generateHistoricalTransactions(
+    input: GenerateHistoricalTransactionsInput,
+    adminId: string,
+  ) {
+    const now = new Date();
+    const targetStart = AdminService.deriveStartDate(input.duration, now);
+
+    return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const user = await tx.user.findUnique({
+        where: { id: input.userId },
+        select: { id: true, email: true },
+      });
+      if (!user) throw new APIError(404, "NOT_FOUND", "User not found");
+
+      let account = input.accountId
+        ? await tx.account.findFirst({
+            where: { id: input.accountId, userId: input.userId },
+          })
+        : await tx.account.findFirst({
+            where: { userId: input.userId },
+            orderBy: { createdAt: "asc" },
+          });
+
+      let accountCreated = false;
+      if (!account) {
+        const accountNumber = await AdminService.generateUniqueAccountNumber(tx);
+        account = await tx.account.create({
+          data: {
+            userId: input.userId,
+            accountNumber,
+            routingNumber: "021000021",
+            type: "CHECKING",
+            status: "ACTIVE",
+            currency: "USD",
+            balance: 0n,
+            availableBalance: 0n,
+            interestRate: AdminService.DEFAULT_ACCOUNT_RATES.CHECKING,
+          },
+        });
+        accountCreated = true;
+      }
+
+      if (account.status === "CLOSED" || account.status === "FROZEN") {
+        throw new APIError(
+          400,
+          "ACCOUNT_NOT_ELIGIBLE",
+          "Cannot generate transactions for this account in its current status",
+        );
+      }
+
+      const latestTransaction = await tx.transaction.findFirst({
+        where: {
+          OR: [
+            { fromAccountId: account.id },
+            { toAccountId: account.id },
+          ],
+        },
+        orderBy: { createdAt: "desc" },
+        select: { createdAt: true },
+      });
+
+      const generationStart = latestTransaction
+        ? new Date(
+            Math.max(
+              targetStart.getTime(),
+              AdminService.addMinutes(latestTransaction.createdAt, 1).getTime(),
+            ),
+          )
+        : targetStart;
+
+      if (generationStart >= now) {
+        return {
+          userId: input.userId,
+          accountId: account.id,
+          duration: input.duration,
+          generatedCount: 0,
+          totalCredits: 0,
+          totalDebits: 0,
+          startingBalance: AdminService.toSafeNumber(account.balance),
+          endingBalance: AdminService.toSafeNumber(account.balance),
+          accountCreated,
+          startDate: generationStart.toISOString(),
+          endDate: now.toISOString(),
+          message:
+            "No generation window available because this account already has recent transactions",
+        };
+      }
+
+      const duplicateBatchCount = await tx.transaction.count({
+        where: {
+          OR: [
+            { fromAccountId: account.id },
+            { toAccountId: account.id },
+          ],
+          reference: { startsWith: `HIST_GEN:${input.duration}:` },
+          createdAt: {
+            gte: generationStart,
+            lte: now,
+          },
+        },
+      });
+
+      if (duplicateBatchCount > 0 && !input.force) {
+        throw new APIError(
+          409,
+          "HISTORY_ALREADY_GENERATED",
+          "Historical data for this period already exists. Set force=true to generate an additional batch.",
+          { duplicateBatchCount },
+        );
+      }
+
+      const plannedEvents = AdminService.buildHistoryEvents({
+        startDate: generationStart,
+        endDate: now,
+        duration: input.duration,
+        userId: input.userId,
+        accountId: account.id,
+      });
+
+      if (plannedEvents.length === 0) {
+        return {
+          userId: input.userId,
+          accountId: account.id,
+          duration: input.duration,
+          generatedCount: 0,
+          totalCredits: 0,
+          totalDebits: 0,
+          startingBalance: AdminService.toSafeNumber(account.balance),
+          endingBalance: AdminService.toSafeNumber(account.balance),
+          accountCreated,
+          startDate: generationStart.toISOString(),
+          endDate: now.toISOString(),
+          message: "No events were generated for the selected time range",
+        };
+      }
+
+      const batchId = crypto.randomBytes(4).toString("hex").toUpperCase();
+      const adjustmentRng = AdminService.createSeededRng(
+        `${input.userId}:${account.id}:${batchId}:adjust`,
+      );
+      let runningBalance = account.balance;
+      let totalCredits = 0;
+      let totalDebits = 0;
+      let generatedCount = 0;
+
+      for (let index = 0; index < plannedEvents.length; index += 1) {
+        const event = plannedEvents[index]!;
+        let amountCents = event.amountCents;
+
+        if (event.direction === "DEBIT") {
+          const maxAvailable = AdminService.toSafeNumber(runningBalance);
+          if (maxAvailable < 500) continue;
+          if (amountCents > maxAvailable) {
+            amountCents = Math.max(
+              500,
+              Math.round(maxAvailable * (0.35 + adjustmentRng() * 0.3)),
+            );
+          }
+        }
+
+        if (amountCents <= 0) continue;
+
+        const amount = BigInt(amountCents);
+        const transactionId = AdminService.createHistoryTransactionId();
+        const reference = `HIST_GEN:${input.duration}:${batchId}:${index + 1}`;
+
+        if (event.direction === "DEBIT") {
+          runningBalance -= amount;
+          totalDebits += amountCents;
+        } else {
+          runningBalance += amount;
+          totalCredits += amountCents;
+        }
+
+        const fromAccountId = event.direction === "DEBIT" ? account.id : null;
+        const toAccountId = event.direction === "CREDIT" ? account.id : null;
+
+        await tx.transaction.create({
+          data: {
+            transactionId,
+            fromAccountId,
+            toAccountId,
+            type: event.type,
+            status: "COMPLETED",
+            amount,
+            fee: 0n,
+            description: event.description,
+            reference,
+            createdBy: adminId,
+            approvedBy: adminId,
+            approvedAt: event.at,
+            completedAt: event.at,
+            currency: account.currency,
+            createdAt: event.at,
+          },
+        });
+
+        await tx.ledgerEntry.create({
+          data: {
+            ledgerId: `${transactionId}-${event.direction}`,
+            transactionId,
+            accountId: account.id,
+            type: event.direction,
+            amount,
+            balance: runningBalance,
+            description: event.description,
+            reference,
+            recordedBy: adminId,
+            createdAt: event.at,
+          },
+        });
+
+        generatedCount += 1;
+      }
+
+      if (generatedCount === 0) {
+        return {
+          userId: input.userId,
+          accountId: account.id,
+          duration: input.duration,
+          generatedCount: 0,
+          totalCredits: 0,
+          totalDebits: 0,
+          startingBalance: AdminService.toSafeNumber(account.balance),
+          endingBalance: AdminService.toSafeNumber(account.balance),
+          accountCreated,
+          startDate: generationStart.toISOString(),
+          endDate: now.toISOString(),
+          message:
+            "Generated events were discarded to keep the account from overdrawing",
+        };
+      }
+
+      await tx.account.update({
+        where: { id: account.id },
+        data: {
+          balance: runningBalance,
+          availableBalance: runningBalance,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId: adminId,
+          action: "TRANSACTION",
+          resourceType: "TRANSACTION_HISTORY",
+          resourceId: account.id,
+          changes: JSON.stringify({
+            action: "GENERATE_HISTORICAL_TRANSACTIONS",
+            targetUserId: input.userId,
+            duration: input.duration,
+            generatedCount,
+            totalCredits,
+            totalDebits,
+            batchId,
+          }),
+          result: "SUCCESS",
+          ipAddress: "",
+        },
+      });
+
+      logger.info(
+        {
+          adminId,
+          userId: input.userId,
+          accountId: account.id,
+          generatedCount,
+          duration: input.duration,
+          batchId,
+        },
+        "Admin generated historical transactions",
+      );
+
+      return {
+        userId: input.userId,
+        accountId: account.id,
+        duration: input.duration,
+        generatedCount,
+        totalCredits,
+        totalDebits,
+        startingBalance: AdminService.toSafeNumber(account.balance),
+        endingBalance: AdminService.toSafeNumber(runningBalance),
+        netChange: totalCredits - totalDebits,
+        accountCreated,
+        startDate: generationStart.toISOString(),
+        endDate: now.toISOString(),
+        batchId,
+      };
+    });
+  }
+
   //  Transaction Management 
 
   static async listAllTransactions(
@@ -915,12 +1823,14 @@ export class AdminService {
       status?: string;
       type?: string;
       search?: string;
+      userId?: string;
       dateFrom?: Date;
       dateTo?: Date;
     },
   ) {
     const skip = (page - 1) * limit;
     const where: Prisma.TransactionWhereInput = {};
+    const andFilters: Prisma.TransactionWhereInput[] = [];
 
     if (filters?.status) where.status = filters.status as TransactionStatus;
     if (filters?.type) where.type = filters.type as any;
@@ -934,8 +1844,71 @@ export class AdminService {
         { transactionId: { contains: filters.search, mode: "insensitive" } },
         { description: { contains: filters.search, mode: "insensitive" } },
         { reference: { contains: filters.search, mode: "insensitive" } },
+        {
+          fromAccount: {
+            is: {
+              user: {
+                email: { contains: filters.search, mode: "insensitive" },
+              },
+            },
+          },
+        },
+        {
+          fromAccount: {
+            is: {
+              user: {
+                firstName: { contains: filters.search, mode: "insensitive" },
+              },
+            },
+          },
+        },
+        {
+          fromAccount: {
+            is: {
+              user: {
+                lastName: { contains: filters.search, mode: "insensitive" },
+              },
+            },
+          },
+        },
+        {
+          toAccount: {
+            is: {
+              user: {
+                email: { contains: filters.search, mode: "insensitive" },
+              },
+            },
+          },
+        },
+        {
+          toAccount: {
+            is: {
+              user: {
+                firstName: { contains: filters.search, mode: "insensitive" },
+              },
+            },
+          },
+        },
+        {
+          toAccount: {
+            is: {
+              user: {
+                lastName: { contains: filters.search, mode: "insensitive" },
+              },
+            },
+          },
+        },
       ];
     }
+    if (filters?.userId) {
+      andFilters.push({
+        OR: [
+          { fromAccount: { is: { userId: filters.userId } } },
+          { toAccount: { is: { userId: filters.userId } } },
+        ],
+      });
+    }
+    if (andFilters.length > 0) where.AND = andFilters;
 
     const [transactions, total] = await Promise.all([
       prisma.transaction.findMany({
