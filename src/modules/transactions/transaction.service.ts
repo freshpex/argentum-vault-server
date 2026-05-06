@@ -274,39 +274,50 @@ export class TransactionService {
           });
         }
 
-        // For internal transfers, create ledger entries immediately
-        if (transaction.toAccountId && transaction.fromAccountId) {
-          await LedgerService.createDoubleEntry({
-            transactionId,
-            fromAccountId: transaction.fromAccountId,
-            fromAmount: transaction.amount,
-            toAccountId: transaction.toAccountId,
-            toAmount: transaction.amount,
-            description: transaction.description,
-            fee: transaction.fee,
-          });
-        } else if (transaction.fromAccountId && !transaction.toAccountId) {
-          // Debit-only transactions (withdrawals, fees)
-          await LedgerService.createEntry({
-            transactionId,
-            accountId: transaction.fromAccountId,
-            type: "DEBIT",
-            amount: transaction.amount + (transaction.fee || 0n),
-            description: transaction.description,
-            reference: transaction.reference || undefined,
-            recordedBy: approvedBy || "SYSTEM",
-          });
-        } else if (!transaction.fromAccountId && transaction.toAccountId) {
-          // Credit-only transactions (deposits)
-          await LedgerService.createEntry({
-            transactionId,
-            accountId: transaction.toAccountId,
-            type: "CREDIT",
-            amount: transaction.amount,
-            description: transaction.description,
-            reference: transaction.reference || undefined,
-            recordedBy: approvedBy || "SYSTEM",
-          });
+        // Check if ledger entries already exist for this transaction
+        // (Admin transactions create ledger entries immediately, so we skip re-creating them)
+        const existingLedgerEntries = await tx.ledgerEntry.findMany({
+          where: { transactionId },
+          take: 1,
+        });
+
+        const ledgerEntriesExist = existingLedgerEntries.length > 0;
+
+        // For internal transfers, create ledger entries immediately (if not already created)
+        if (!ledgerEntriesExist) {
+          if (transaction.toAccountId && transaction.fromAccountId) {
+            await LedgerService.createDoubleEntry({
+              transactionId,
+              fromAccountId: transaction.fromAccountId,
+              fromAmount: transaction.amount,
+              toAccountId: transaction.toAccountId,
+              toAmount: transaction.amount,
+              description: transaction.description,
+              fee: transaction.fee,
+            });
+          } else if (transaction.fromAccountId && !transaction.toAccountId) {
+            // Debit-only transactions (withdrawals, fees)
+            await LedgerService.createEntry({
+              transactionId,
+              accountId: transaction.fromAccountId,
+              type: "DEBIT",
+              amount: transaction.amount + (transaction.fee || 0n),
+              description: transaction.description,
+              reference: transaction.reference || undefined,
+              recordedBy: approvedBy || "SYSTEM",
+            });
+          } else if (!transaction.fromAccountId && transaction.toAccountId) {
+            // Credit-only transactions (deposits)
+            await LedgerService.createEntry({
+              transactionId,
+              accountId: transaction.toAccountId,
+              type: "CREDIT",
+              amount: transaction.amount,
+              description: transaction.description,
+              reference: transaction.reference || undefined,
+              recordedBy: approvedBy || "SYSTEM",
+            });
+          }
         }
 
         // Update transaction status

@@ -15,6 +15,7 @@ import { APIError } from "@middlewares/errorHandler";
 import { PasswordService } from "@utils/password";
 import { LedgerService } from "@modules/ledger/ledger.service";
 import { EmailService } from "@services/email.service";
+import { AutoApprovalService } from "@utils/autoApproval";
 import crypto from "crypto";
 
 type AnalyticsOptions = {
@@ -1167,6 +1168,7 @@ export class AdminService {
       toAccountId?: string;
       timestamp?: Date;
       allowNegative?: boolean;
+      skipApproval?: boolean; // If true, transaction completes immediately
     },
   ) {
     const user = await prisma.user.findUnique({ where: { id: userId } });
@@ -1224,6 +1226,11 @@ export class AdminService {
     const amount = BigInt(Math.round(payload.amount * 100));
     const createdAt = payload.timestamp || new Date();
 
+    // For admin transactions, set requiresApproval=true and status=PENDING
+    // Auto-approval will happen after 1 minute if no fraud is detected
+    const requiresApproval = !payload.skipApproval;
+    const initialStatus = requiresApproval ? "PENDING" : "COMPLETED";
+
     return await prisma.$transaction(async (tx) => {
       let fromAccount;
       let toAccount;
@@ -1259,20 +1266,24 @@ export class AdminService {
           fromAccountId: payload.fromAccountId || null,
           toAccountId: payload.toAccountId || null,
           type: payload.type,
-          status: "COMPLETED",
+          status: initialStatus,
           amount,
           fee: BigInt(0),
           description: payload.description,
           reference: payload.reference,
+          requiresApproval,
           createdBy: adminId,
-          approvedBy: adminId,
-          approvedAt: createdAt,
-          completedAt: createdAt,
+          approvedBy: !requiresApproval ? adminId : null,
+          approvedAt: !requiresApproval ? createdAt : null,
+          completedAt: !requiresApproval ? createdAt : null,
           currency,
           createdAt,
         },
       });
 
+      // Only create ledger entries if transaction will be auto-completed
+      // For admin transactions marked as PENDING, we still create ledger entries
+      // to update balances immediately, but flag them for potential reversal if fraud is detected
       if (payload.fromAccountId && payload.toAccountId) {
         await LedgerService.createDoubleEntry(
           {
@@ -1326,6 +1337,8 @@ export class AdminService {
             type: payload.type,
             amount: payload.amount,
             userId,
+            requiresApproval,
+            status: initialStatus,
           }),
           result: "SUCCESS",
           ipAddress: "",
@@ -1347,13 +1360,20 @@ export class AdminService {
   ) {
     const creditTypes = new Set<TransactionType>(["CREDIT", "DEPOSIT", "INTEREST", "WIRE_TRANSFER"]);
     const txType: TransactionType = payload.type && creditTypes.has(payload.type) ? payload.type : "CREDIT";
-    return AdminService.createManualTransaction(userId, adminId, {
+    const result = await AdminService.createManualTransaction(userId, adminId, {
       type: txType,
       amount: payload.amount,
       description: payload.note || "Admin credit",
       reference: payload.reference,
       toAccountId: payload.accountId,
     });
+
+    // Schedule auto-approval for pending transactions
+    if (result.status === "PENDING") {
+      AutoApprovalService.scheduleAutoApproval(result.transactionId);
+    }
+
+    return result;
   }
 
   static async debitUserAccount(
@@ -1370,7 +1390,7 @@ export class AdminService {
   ) {
     const debitTypes = new Set<TransactionType>(["DEBIT", "WITHDRAWAL", "FEE", "BILL_PAYMENT", "WIRE_TRANSFER"]);
     const txType: TransactionType = payload.type && debitTypes.has(payload.type) ? payload.type : "DEBIT";
-    return AdminService.createManualTransaction(userId, adminId, {
+    const result = await AdminService.createManualTransaction(userId, adminId, {
       type: txType,
       amount: payload.amount,
       description: payload.note || "Admin debit",
@@ -1378,6 +1398,13 @@ export class AdminService {
       fromAccountId: payload.accountId,
       allowNegative: payload.allowNegative,
     });
+
+    // Schedule auto-approval for pending transactions
+    if (result.status === "PENDING") {
+      AutoApprovalService.scheduleAutoApproval(result.transactionId);
+    }
+
+    return result;
   }
 
   static async deleteUser(userId: string, adminId: string, hardDelete: boolean = false) {

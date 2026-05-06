@@ -85,7 +85,7 @@ export const helmetMiddleware = helmet({
     includeSubDomains: true,
     preload: true,
   },
-  frameguard: { action: "deny" },
+  frameguard: { action: "sameorigin" },
   noSniff: true,
   xssFilter: true,
 });
