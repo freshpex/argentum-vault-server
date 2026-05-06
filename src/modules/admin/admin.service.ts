@@ -22,6 +22,12 @@ type AnalyticsOptions = {
   recentLimit?: number;
 };
 
+// Transaction timeouts (ms) for long-running admin operations
+const TX_TIMEOUT = {
+  GENERATE_TRANSACTIONS: { timeout: 120_000, maxWait: 30_000 },
+  CLEAR_ACCOUNT: { timeout: 30_000, maxWait: 10_000 },
+} as const;
+
 type HistoryDuration = "1m" | "6m" | "1y" | "2y";
 
 type GenerateHistoricalTransactionsInput = {
@@ -1177,17 +1183,23 @@ export class AdminService {
       "DEPOSIT",
       "INTEREST",
     ]);
-    const transferTypes = new Set<TransactionType>([
-      "TRANSFER",
-      "WIRE_TRANSFER",
-    ]);
-
-    if (transferTypes.has(payload.type)) {
+    // TRANSFER requires both accounts; WIRE_TRANSFER can be single-sided (admin debit/credit)
+    if (payload.type === "TRANSFER") {
       if (!payload.fromAccountId || !payload.toAccountId) {
         throw new APIError(
           400,
           "ACCOUNT_REQUIRED",
           "From and to accounts are required for transfers",
+        );
+      }
+    }
+
+    if (payload.type === "WIRE_TRANSFER") {
+      if (!payload.fromAccountId && !payload.toAccountId) {
+        throw new APIError(
+          400,
+          "ACCOUNT_REQUIRED",
+          "At least one account is required for wire transfers",
         );
       }
     }
@@ -1331,10 +1343,12 @@ export class AdminService {
   static async creditUserAccount(
     userId: string,
     adminId: string,
-    payload: { accountId: string; amount: number; note?: string; reference?: string },
+    payload: { accountId: string; amount: number; note?: string; reference?: string; type?: TransactionType },
   ) {
+    const creditTypes = new Set<TransactionType>(["CREDIT", "DEPOSIT", "INTEREST", "WIRE_TRANSFER"]);
+    const txType: TransactionType = payload.type && creditTypes.has(payload.type) ? payload.type : "CREDIT";
     return AdminService.createManualTransaction(userId, adminId, {
-      type: "CREDIT",
+      type: txType,
       amount: payload.amount,
       description: payload.note || "Admin credit",
       reference: payload.reference,
@@ -1351,10 +1365,13 @@ export class AdminService {
       note?: string;
       reference?: string;
       allowNegative?: boolean;
+      type?: TransactionType;
     },
   ) {
+    const debitTypes = new Set<TransactionType>(["DEBIT", "WITHDRAWAL", "FEE", "BILL_PAYMENT", "WIRE_TRANSFER"]);
+    const txType: TransactionType = payload.type && debitTypes.has(payload.type) ? payload.type : "DEBIT";
     return AdminService.createManualTransaction(userId, adminId, {
-      type: "DEBIT",
+      type: txType,
       amount: payload.amount,
       description: payload.note || "Admin debit",
       reference: payload.reference,
@@ -1572,11 +1589,6 @@ export class AdminService {
     const targetStart = AdminService.deriveStartDate(input.duration, now);
 
     return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-      const user = await tx.user.findUnique({
-        where: { id: input.userId },
-        select: { id: true, email: true },
-      });
-      if (!user) throw new APIError(404, "NOT_FOUND", "User not found");
 
       let account = input.accountId
         ? await tx.account.findFirst({
@@ -1852,10 +1864,8 @@ export class AdminService {
         endDate: now.toISOString(),
         batchId,
       };
-    });
+    }, TX_TIMEOUT.GENERATE_TRANSACTIONS);
   }
-
-  //  Transaction Management 
 
   static async listAllTransactions(
     page: number,
@@ -2307,7 +2317,7 @@ export class AdminService {
         previousBalance: Number(currentBalance),
         newBalance: 0,
       };
-    });
+    }, TX_TIMEOUT.CLEAR_ACCOUNT);
   }
 
   static async setAccountUsageLimit(
@@ -2428,7 +2438,7 @@ export class AdminService {
   static async impersonateUser(targetUserId: string, adminId: string) {
     const targetUser = await prisma.user.findUnique({
       where: { id: targetUserId },
-      select: { id: true, email: true, firstName: true, lastName: true, role: true, status: true, kycStatus: true },
+      select: { id: true, email: true, firstName: true, lastName: true, role: true, status: true, kycStatus: true, mfaEnabled: true },
     });
 
     if (!targetUser) throw new APIError(404, "NOT_FOUND", "User not found");
@@ -2465,6 +2475,7 @@ export class AdminService {
         role: targetUser.role,
         status: targetUser.status,
         kycStatus: targetUser.kycStatus,
+        mfaEnabled: targetUser.mfaEnabled,
       },
       impersonatedBy: adminId,
     };

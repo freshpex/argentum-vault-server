@@ -208,6 +208,7 @@ router.post(
       amount: z.coerce.number().positive(),
       note: z.string().max(500).optional(),
       reference: z.string().max(100).optional(),
+      type: z.enum(["CREDIT", "DEPOSIT", "INTEREST", "WIRE_TRANSFER"]).optional(),
     });
     const data = schema.parse(req.body);
     const tx = await AdminService.creditUserAccount(
@@ -228,6 +229,7 @@ router.post(
       note: z.string().max(500).optional(),
       reference: z.string().max(100).optional(),
       allowNegative: z.boolean().optional(),
+      type: z.enum(["DEBIT", "WITHDRAWAL", "FEE", "BILL_PAYMENT", "WIRE_TRANSFER"]).optional(),
     });
     const data = schema.parse(req.body);
     const tx = await AdminService.debitUserAccount(
@@ -348,6 +350,7 @@ router.post(
       amount: z.coerce.number().positive(),
       note: z.string().max(500).optional(),
       reference: z.string().max(100).optional(),
+      type: z.enum(["CREDIT", "DEPOSIT", "INTEREST", "WIRE_TRANSFER"]).optional(),
     });
 
     const payload = schema.parse(req.body || {});
@@ -370,6 +373,7 @@ router.post(
       note: z.string().max(500).optional(),
       reference: z.string().max(100).optional(),
       allowNegative: z.boolean().optional(),
+      type: z.enum(["DEBIT", "WITHDRAWAL", "FEE", "BILL_PAYMENT", "WIRE_TRANSFER"]).optional(),
     });
 
     const payload = schema.parse(req.body || {});
