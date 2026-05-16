@@ -226,6 +226,15 @@ export class AccountService {
     const newStatus: AccountStatus =
       account.status === "FROZEN" ? "ACTIVE" : "FROZEN";
 
+    // Prevent customers from unfreezing accounts
+    if (requesterRole === "CUSTOMER" && newStatus === "ACTIVE") {
+      throw new APIError(
+        403,
+        "UNFREEZE_NOT_ALLOWED",
+        "You cannot unfreeze your account. Please contact support.",
+      );
+    }
+
     const freezeData =
       newStatus === "FROZEN"
         ? {
